@@ -28,6 +28,9 @@ An image can contain several drinks, and 77 images have no labels.
 
 ## Download
 
+For the exact version used by the team, follow the [DVC guide](dvc.md).
+The steps below rebuild the dataset from Roboflow in a separate checkout.
+
 1. Create a `.env` file in the project root with your Roboflow API key. Never commit this file.
 
    ```text
@@ -58,7 +61,9 @@ Each line of a label file describes one drink. All values except the class are b
 class_id x_center y_center width height
 ```
 
-To download the data again, delete `data/raw/` first. To use another version, change `VERSION` in `src/data/prepare_raw.py`.
+To compare another export without changing the tracked snapshot, run
+`python -m src.data.prepare_raw --output data/source/comparison` with a new output directory.
+The Roboflow version is set by `VERSION` in `src/data/prepare_raw.py`.
 
 ## Main findings
 
