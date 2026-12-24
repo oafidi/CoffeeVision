@@ -5,7 +5,13 @@ __pycache__/
 .ipynb_checkpoints/
 .env
 
-/data/raw/
 /data/.raw-*/
 /data/source/
 *.zip
+/artifacts/eda/
+client_secret*.json
+credentials*.json
+token*.json
+gdrive*.json
+.env.*
+!.env.example
