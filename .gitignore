@@ -9,4 +9,3 @@ __pycache__/
 /data/.raw-*/
 /data/source/
 *.zip
-/artifacts/eda/
