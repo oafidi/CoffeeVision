@@ -23,3 +23,7 @@ available on Roboflow Universe as an initial data source.
 
 The dataset may be extended with additional annotated images to improve
 class coverage, diversity, and robustness under real-world conditions.
+
+See the [dataset guide](docs/dataset.md) for the unprocessed export,
+local setup and findings. Run the [exploration notebook](notebooks/01_dataset_analysis.ipynb)
+to reproduce the analysis.
