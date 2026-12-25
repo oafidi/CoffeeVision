@@ -5,8 +5,10 @@ import math
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 import yaml
 from PIL import Image
@@ -24,7 +26,7 @@ SPLITS = ("train", "val", "valid", "validation", "test")
 DEFAULT_TOLERANCE = 1e-6
 
 
-def class_ids(config):
+def class_ids(config: Any) -> set[int]:
     names = config.get("names", config) if isinstance(config, dict) else config
     if isinstance(names, list):
         names = dict(enumerate(names))
@@ -46,7 +48,7 @@ def class_ids(config):
     return ids
 
 
-def check_image(path):
+def check_image(path: Path) -> Iterator[tuple[str, str]]:
     expected = FORMATS.get(path.suffix.lower())
     if not expected:
         yield "unsupported_image_format", f"Unsupported image extension {path.suffix!r}"
@@ -62,11 +64,13 @@ def check_image(path):
             image.verify()
         with Image.open(path) as image:
             image.load()
-    except Exception as exc:  # Pillow decoders can raise almost any type on damaged files
+    except Exception as exc:  # noqa: BLE001 - Pillow can raise any type on damaged files
         yield "corrupted_image", f"Cannot decode image: {exc}"
 
 
-def check_box(x, y, w, h, tolerance):
+def check_box(
+    x: float, y: float, w: float, h: float, tolerance: float
+) -> Iterator[tuple[str, str]]:
     if not all(0 <= value <= 1 for value in (x, y, w, h)):
         yield "invalid_coordinates", f"Expected normalized x, y, width, height, got {(x, y, w, h)}"
     if w <= 0 or h <= 0:
@@ -81,13 +85,15 @@ def check_box(x, y, w, h, tolerance):
         yield "box_out_of_bounds", f"Invalid box boundaries: {bounds}"
 
 
-def check_annotation(path, ids, tolerance):
+def check_annotation(
+    path: Path, ids: set[int] | None, tolerance: float
+) -> Iterator[tuple[int | None, str, str]]:
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (UnicodeError, OSError) as exc:
         yield None, "unreadable_annotation", f"Cannot read annotation: {exc}"
         return
-    seen = {}
+    seen: dict[tuple[float, ...], int] = {}
     for line, row in enumerate(lines, 1):
         fields = row.split()
         if not fields:
@@ -109,21 +115,30 @@ def check_annotation(path, ids, tolerance):
             seen[values] = line
         if not re.fullmatch(r"[0-9]+", fields[0]) or (ids is not None and values[0] not in ids):
             yield line, "invalid_class_id", f"Expected a defined integer class ID, got {fields[0]}"
-        for category, message in check_box(*values[1:], tolerance):
+        _, x, y, w, h = values
+        for category, message in check_box(x, y, w, h, tolerance):
             yield line, category, message
 
 
 class Validator:
-    def __init__(self, root, tolerance):
+    def __init__(self, root: Path, tolerance: float) -> None:
         self.root = root
         self.tolerance = tolerance
-        self.errors = []
-        self.images = []
-        self.labels = []
-        self.invalid = set()
+        self.errors: list[dict[str, Any]] = []
+        self.images: list[Path] = []
+        self.labels: list[Path] = []
+        self.invalid: set[Path] = set()
 
-    def error(self, path, category, message, line=None, *, sample=True):
-        detail = {
+    def error(
+        self,
+        path: Path,
+        category: str,
+        message: str,
+        line: int | None = None,
+        *,
+        sample: bool = True,
+    ) -> None:
+        detail: dict[str, Any] = {
             "file": path.relative_to(self.root).as_posix(),
             "type": category,
             "message": message,
@@ -135,7 +150,7 @@ class Validator:
             detail["line"] = line
         self.errors.append(detail)
 
-    def load_config(self):
+    def load_config(self) -> tuple[set[int] | None, dict[str, Any]]:
         for name in ("classes.yaml", "data.yaml"):
             path = self.root / name
             if path.is_file():
@@ -148,8 +163,8 @@ class Validator:
         self.error(self.root, "missing_config", "Expected classes.yaml or data.yaml", sample=False)
         return None, {}
 
-    def index(self, folder, labels=False):
-        groups = defaultdict(list)
+    def index(self, folder: Path, labels: bool = False) -> defaultdict[str, list[Path]]:
+        groups: defaultdict[str, list[Path]] = defaultdict(list)
         if not folder.is_dir():
             self.error(folder, "missing_directory", "Required directory is missing", sample=False)
             return groups
@@ -163,7 +178,7 @@ class Validator:
             groups[key].append(path)
         return groups
 
-    def check_folder(self, folder, ids):
+    def check_folder(self, folder: Path, ids: set[int] | None) -> None:
         images = self.index(folder / "images")
         labels = self.index(folder / "labels", labels=True)
         nested = [
@@ -207,7 +222,7 @@ class Validator:
             if any(path in self.invalid for path in annotations):
                 self.invalid.update(pictures)
 
-    def check(self):
+    def check(self) -> None:
         if not self.root.is_dir():
             self.error(self.root, "missing_dataset", "Dataset directory is missing", sample=False)
             return
@@ -234,7 +249,7 @@ class Validator:
                     sample=False,
                 )
 
-    def report(self):
+    def report(self) -> dict[str, Any]:
         summary = {}
         for kind, paths in (("images", self.images), ("annotation_files", self.labels)):
             failed = sum(path in self.invalid for path in paths)
@@ -252,7 +267,7 @@ class Validator:
         }
 
 
-def validate_dataset(dataset, tolerance=DEFAULT_TOLERANCE):
+def validate_dataset(dataset: str | Path, tolerance: float = DEFAULT_TOLERANCE) -> dict[str, Any]:
     if not 0 <= tolerance <= 0.001:
         raise ValueError("Tolerance must be between 0 and 0.001")
     validator = Validator(Path(dataset), tolerance)
@@ -260,7 +275,7 @@ def validate_dataset(dataset, tolerance=DEFAULT_TOLERANCE):
     return validator.report()
 
 
-def write_report(report, output):
+def write_report(report: dict[str, Any], output: str | Path) -> None:
     output = Path(output)
     root = Path(report["dataset"]).resolve()
     if output.is_symlink() or output.resolve().is_relative_to(root):
@@ -272,7 +287,7 @@ def write_report(report, output):
         tmp.replace(output)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate images and YOLO detection labels.")
     parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
