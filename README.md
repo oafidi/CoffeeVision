@@ -1,7 +1,7 @@
 # CoffeeVision
 
 CoffeeVision is a computer vision project designed to detect, classify,
-and count beverages such as coffee, jus, tea, and water in coffee shop
+and count beverages such as coffee, juice, tea, and water in coffee shop
 environments.
 
 The project combines object detection, computer vision research, and
@@ -24,6 +24,6 @@ available on Roboflow Universe as an initial data source.
 The dataset may be extended with additional annotated images to improve
 class coverage, diversity, and robustness under real-world conditions.
 
-See the [dataset guide](docs/dataset.md) for the unprocessed export,
-local setup and findings. Run the [exploration notebook](notebooks/01_dataset_analysis.ipynb)
-to reproduce the analysis.
+- [DVC guide](docs/dvc.md): install the project and download the dataset
+- [Dataset guide](docs/dataset.md): content, main findings and limitations
+- [Notebook](notebooks/01_dataset_analysis.ipynb): full analysis of the dataset

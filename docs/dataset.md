@@ -28,22 +28,29 @@ An image can contain several drinks, and 77 images have no labels.
 
 ## Download
 
-1. Create a `.env` file in the project root with your Roboflow API key. Never commit this file.
+The dataset is stored on Google Drive, and we download it with DVC.
 
-   ```text
-   ROBOFLOW_API_KEY=your_key
-   ```
-
-2. Install the dependencies and download the data:
+1. Install the project:
 
    ```bash
    make install
-   make data
+   source .venv/bin/activate
    ```
 
-Without `make`, install `requirements.txt` in a Python environment and run `python -m src.data.prepare_raw`.
+2. The first time only, connect DVC to Google Drive with your own client ID and secret. The [DVC guide](dvc.md) explains how to get them.
 
-The script merges the original train, validation and test images, then gives each image and its label the same new name:
+   ```bash
+   dvc remote modify --local storage gdrive_client_id YOUR_CLIENT_ID
+   dvc remote modify --local storage gdrive_client_secret YOUR_CLIENT_SECRET
+   ```
+
+3. Download the data:
+
+   ```bash
+   dvc pull
+   ```
+
+The dataset was built from Roboflow with `src/data/prepare_raw.py`. The script merges the original train, validation and test images, then gives each image and its label the same new name:
 
 ```text
 data/raw/
@@ -58,7 +65,7 @@ Each line of a label file describes one drink. All values except the class are b
 class_id x_center y_center width height
 ```
 
-To download the data again, delete `data/raw/` first. To use another version, change `VERSION` in `src/data/prepare_raw.py`.
+To get the latest version later, run `git pull`, then `dvc pull`.
 
 ## Main findings
 
