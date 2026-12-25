@@ -3,7 +3,6 @@ import json
 import logging
 import math
 import re
-import struct
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -63,7 +62,7 @@ def check_image(path):
             image.verify()
         with Image.open(path) as image:
             image.load()
-    except (OSError, ValueError, SyntaxError, struct.error, Image.DecompressionBombError) as exc:
+    except Exception as exc:  # Pillow decoders can raise almost any type on damaged files
         yield "corrupted_image", f"Cannot decode image: {exc}"
 
 

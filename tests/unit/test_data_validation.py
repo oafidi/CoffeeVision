@@ -171,6 +171,23 @@ def test_truncated_jpeg_requires_decoding(dataset):
     assert validate_dataset(dataset)["error_counts"] == {"corrupted_image": 1}
 
 
+def test_unexpected_decoder_error_does_not_stop_checks(dataset, monkeypatch):
+    image, _ = pair(dataset, "damaged")
+    image.rename(image.with_suffix(".tif"))
+    pair(dataset, "later", "9 .5 .5 .1 .1")
+    real_open = Image.open
+
+    def fail_on_tiff(path):
+        if path.suffix == ".tif":
+            raise TypeError("'bytes' object cannot be interpreted as an integer")
+        return real_open(path)
+
+    monkeypatch.setattr(Image, "open", fail_on_tiff)
+    result = validate_dataset(dataset)
+    assert result["error_counts"] == {"corrupted_image": 1, "invalid_class_id": 1}
+    assert result["summary"]["valid_images"] == 1
+
+
 def test_extension_must_match_image_format(dataset):
     png = dataset / "images/cup.png"
     png.rename(png.with_suffix(".jpg"))

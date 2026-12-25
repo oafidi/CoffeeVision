@@ -5,6 +5,7 @@ __pycache__/
 .ipynb_checkpoints/
 .env
 
+/artifacts/
 /data/.raw-*/
 /data/source/
 *.zip
