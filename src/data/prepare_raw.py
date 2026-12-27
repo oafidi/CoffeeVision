@@ -57,7 +57,9 @@ def prepare(zip_path: Path, output: Path) -> int:
         for i, name in enumerate(images, start=1):
             image, new_name = Path(name), f"image_{i:03d}"
             label = image.with_suffix(".txt").as_posix()
-            (output / "images" / f"{new_name}{image.suffix}").write_bytes(archive.read(name))
+            (output / "images" / f"{new_name}{image.suffix}").write_bytes(
+                archive.read(name)
+            )
             (output / "labels" / f"{new_name}.txt").write_bytes(archive.read(label))
         classes = archive.read("train/_darknet.labels").decode().splitlines()
 
@@ -67,7 +69,9 @@ def prepare(zip_path: Path, output: Path) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Download and organize the raw dataset.")
+    parser = argparse.ArgumentParser(
+        description="Download and organize the raw dataset."
+    )
     parser.add_argument("--output", type=Path, default=Path("data/raw"))
     args = parser.parse_args()
     if args.output.exists():

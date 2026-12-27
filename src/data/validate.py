@@ -34,7 +34,11 @@ def class_ids(config: Any) -> set[int]:
         raise ValueError("Expected a non-empty class list or ID mapping")
     ids = set()
     for key, name in names.items():
-        if not re.fullmatch(r"[0-9]+", str(key)) or not isinstance(name, str) or not name.strip():
+        if (
+            not re.fullmatch(r"[0-9]+", str(key))
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
             raise ValueError(f"Invalid class mapping at key {key!r}")
         if int(key) in ids:
             raise ValueError(f"Repeated class ID {key}")
@@ -60,7 +64,10 @@ def check_image(path: Path) -> Iterator[tuple[str, str]]:
             if min(image.size) <= 0:
                 yield "invalid_image_dimensions", f"Invalid image size {image.size}"
             if expected and image.format != expected:
-                yield "unsupported_image_format", f"Expected {expected}, found {image.format}"
+                yield (
+                    "unsupported_image_format",
+                    f"Expected {expected}, found {image.format}",
+                )
             image.verify()
         with Image.open(path) as image:
             image.load()
@@ -72,14 +79,21 @@ def check_box(
     x: float, y: float, w: float, h: float, tolerance: float
 ) -> Iterator[tuple[str, str]]:
     if not all(0 <= value <= 1 for value in (x, y, w, h)):
-        yield "invalid_coordinates", f"Expected normalized x, y, width, height, got {(x, y, w, h)}"
+        yield (
+            "invalid_coordinates",
+            f"Expected normalized x, y, width, height, got {(x, y, w, h)}",
+        )
     if w <= 0 or h <= 0:
-        yield "invalid_box_dimensions", f"Width and height must be positive, got {(w, h)}"
+        yield (
+            "invalid_box_dimensions",
+            f"Width and height must be positive, got {(w, h)}",
+        )
         return
     left, right = x - w / 2, x + w / 2
     top, bottom = y - h / 2, y + h / 2
     if not (
-        -tolerance <= left < right <= 1 + tolerance and -tolerance <= top < bottom <= 1 + tolerance
+        -tolerance <= left < right <= 1 + tolerance
+        and -tolerance <= top < bottom <= 1 + tolerance
     ):
         bounds = f"x=[{left:.10g}, {right:.10g}], y=[{top:.10g}, {bottom:.10g}]"
         yield "box_out_of_bounds", f"Invalid box boundaries: {bounds}"
@@ -110,11 +124,21 @@ def check_annotation(
             yield line, "non_finite_value", "NaN and infinity are not valid YOLO values"
             continue
         if values in seen:
-            yield line, "duplicate_annotation", f"Same annotation as line {seen[values]}"
+            yield (
+                line,
+                "duplicate_annotation",
+                f"Same annotation as line {seen[values]}",
+            )
         else:
             seen[values] = line
-        if not re.fullmatch(r"[0-9]+", fields[0]) or (ids is not None and values[0] not in ids):
-            yield line, "invalid_class_id", f"Expected a defined integer class ID, got {fields[0]}"
+        if not re.fullmatch(r"[0-9]+", fields[0]) or (
+            ids is not None and values[0] not in ids
+        ):
+            yield (
+                line,
+                "invalid_class_id",
+                f"Expected a defined integer class ID, got {fields[0]}",
+            )
         _, x, y, w, h = values
         for category, message in check_box(x, y, w, h, tolerance):
             yield line, category, message
@@ -160,19 +184,31 @@ class Validator:
                 except (OSError, ValueError, yaml.YAMLError) as exc:
                     self.error(path, "invalid_config", str(exc), sample=False)
                     return None, {}
-        self.error(self.root, "missing_config", "Expected classes.yaml or data.yaml", sample=False)
+        self.error(
+            self.root,
+            "missing_config",
+            "Expected classes.yaml or data.yaml",
+            sample=False,
+        )
         return None, {}
 
     def index(self, folder: Path, labels: bool = False) -> defaultdict[str, list[Path]]:
         groups: defaultdict[str, list[Path]] = defaultdict(list)
         if not folder.is_dir():
-            self.error(folder, "missing_directory", "Required directory is missing", sample=False)
+            self.error(
+                folder,
+                "missing_directory",
+                "Required directory is missing",
+                sample=False,
+            )
             return groups
         for path in sorted(folder.rglob("*")):
             if not path.is_file():
                 continue
             if labels and path.suffix != ".txt":
-                self.error(path, "invalid_annotation_filename", "Expected a .txt label file")
+                self.error(
+                    path, "invalid_annotation_filename", "Expected a .txt label file"
+                )
                 continue
             key = path.relative_to(folder).with_suffix("").as_posix()
             groups[key].append(path)
@@ -184,7 +220,8 @@ class Validator:
         nested = [
             split
             for split in SPLITS
-            if (folder / "images" / split).is_dir() or (folder / "labels" / split).is_dir()
+            if (folder / "images" / split).is_dir()
+            or (folder / "labels" / split).is_dir()
         ]
         for split in nested:
             for kind in ("images", "labels"):
@@ -196,10 +233,16 @@ class Validator:
                         "Required directory is missing",
                         sample=False,
                     )
-                elif kind == "images" and not any(key.startswith(f"{split}/") for key in images):
-                    self.error(directory, "empty_dataset", "No images found", sample=False)
+                elif kind == "images" and not any(
+                    key.startswith(f"{split}/") for key in images
+                ):
+                    self.error(
+                        directory, "empty_dataset", "No images found", sample=False
+                    )
         if not images and not nested and (folder / "images").is_dir():
-            self.error(folder / "images", "empty_dataset", "No images found", sample=False)
+            self.error(
+                folder / "images", "empty_dataset", "No images found", sample=False
+            )
         for key in sorted(images.keys() | labels.keys()):
             pictures, annotations = images[key], labels[key]
             self.images.extend(pictures)
@@ -211,20 +254,31 @@ class Validator:
                     self.error(path, "missing_annotation", f"Missing labels/{key}.txt")
             for path in annotations:
                 if not pictures:
-                    self.error(path, "orphan_annotation", f"No corresponding image for {key}")
-                for line, category, message in check_annotation(path, ids, self.tolerance):
+                    self.error(
+                        path, "orphan_annotation", f"No corresponding image for {key}"
+                    )
+                for line, category, message in check_annotation(
+                    path, ids, self.tolerance
+                ):
                     self.error(path, category, message, line)
             if len(pictures) > 1 or len(annotations) > 1:
                 files = pictures + annotations
                 names = ", ".join(p.name for p in files)
-                self.error(files[0], "ambiguous_match", f"Ambiguous association: {names}")
+                self.error(
+                    files[0], "ambiguous_match", f"Ambiguous association: {names}"
+                )
                 self.invalid.update(files)
             if any(path in self.invalid for path in annotations):
                 self.invalid.update(pictures)
 
     def check(self) -> None:
         if not self.root.is_dir():
-            self.error(self.root, "missing_dataset", "Dataset directory is missing", sample=False)
+            self.error(
+                self.root,
+                "missing_dataset",
+                "Dataset directory is missing",
+                sample=False,
+            )
             return
         ids, config = self.load_config()
         splits = [s for s in SPLITS if (self.root / s).exists()]
@@ -241,7 +295,9 @@ class Validator:
                 if name in ("val", "valid", "validation")
                 else (name,)
             )
-            if not any(s in splits or (self.root / "images" / s).is_dir() for s in aliases):
+            if not any(
+                s in splits or (self.root / "images" / s).is_dir() for s in aliases
+            ):
                 self.error(
                     self.root / name,
                     "missing_split",
@@ -267,7 +323,9 @@ class Validator:
         }
 
 
-def validate_dataset(dataset: str | Path, tolerance: float = DEFAULT_TOLERANCE) -> dict[str, Any]:
+def validate_dataset(
+    dataset: str | Path, tolerance: float = DEFAULT_TOLERANCE
+) -> dict[str, Any]:
     if not 0 <= tolerance <= 0.001:
         raise ValueError("Tolerance must be between 0 and 0.001")
     validator = Validator(Path(dataset), tolerance)
@@ -283,16 +341,23 @@ def write_report(report: dict[str, Any], output: str | Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as folder:
         tmp = Path(folder) / "report.json"
-        tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
         tmp.replace(output)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate images and YOLO detection labels.")
+    parser = argparse.ArgumentParser(
+        description="Validate images and YOLO detection labels."
+    )
     parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument(
-        "--tolerance", type=float, default=DEFAULT_TOLERANCE, help="Box edge tolerance (0 to 0.001)"
+        "--tolerance",
+        type=float,
+        default=DEFAULT_TOLERANCE,
+        help="Box edge tolerance (0 to 0.001)",
     )
     args = parser.parse_args(argv)
     try:
@@ -304,7 +369,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         logging.getLogger(__name__).exception("Unexpected validation failure")
         return 2
-    print(f"{report['status']}: {report['summary']['total_errors']} errors. Report: {args.output}")
+    print(
+        f"{report['status']}: {report['summary']['total_errors']} errors. Report: {args.output}"
+    )
     return 1 if report["errors"] else 0
 
 
