@@ -13,7 +13,9 @@ def raw(tmp_path):
     root = tmp_path / "raw"
     (root / "images").mkdir(parents=True)
     (root / "labels").mkdir()
-    (root / "classes.yaml").write_text("names: {0: coffee, 1: water}\n", encoding="utf-8")
+    (root / "classes.yaml").write_text(
+        "names: {0: coffee, 1: water}\n", encoding="utf-8"
+    )
     return root
 
 
@@ -50,8 +52,13 @@ def test_clean_copy_and_report(raw, tmp_path):
     assert report["operation_counts"]["orphan_annotation"] == 1
     assert (output / "labels/b.txt").read_text() == ""
     assert validate_dataset(output)["status"] == "passed"
-    assert before == {p.relative_to(raw): p.read_bytes() for p in raw.rglob("*") if p.is_file()}
-    assert json.loads(report_path.read_text(encoding="utf-8"))["summary"] == report["summary"]
+    assert before == {
+        p.relative_to(raw): p.read_bytes() for p in raw.rglob("*") if p.is_file()
+    }
+    assert (
+        json.loads(report_path.read_text(encoding="utf-8"))["summary"]
+        == report["summary"]
+    )
     with pytest.raises(ValueError, match="new directory"):
         clean_dataset(raw, validation, output, report_path)
 

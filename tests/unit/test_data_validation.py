@@ -66,7 +66,9 @@ def test_nested_split_folders(dataset):
 
 
 def test_empty_nested_split_and_missing_label_directory(tmp_path):
-    (tmp_path / "data.yaml").write_text("names: [cup]\ntrain: images/train\nval: images/val\n")
+    (tmp_path / "data.yaml").write_text(
+        "names: [cup]\ntrain: images/train\nval: images/val\n"
+    )
     pair(tmp_path, "train/cup", "0 .5 .5 .1 .1")
     (tmp_path / "images/val").mkdir()
     report = validate_dataset(tmp_path)
@@ -120,7 +122,9 @@ def test_bad_rows_invalidate_their_image(dataset, row, category):
 def test_configurable_edge_tolerance(dataset):
     pair(dataset, row="3 .5 .0999999 .2 .2")
     assert validate_dataset(dataset)["status"] == "passed"
-    assert validate_dataset(dataset, tolerance=0)["error_counts"] == {"box_out_of_bounds": 1}
+    assert validate_dataset(dataset, tolerance=0)["error_counts"] == {
+        "box_out_of_bounds": 1
+    }
 
 
 def test_missing_orphan_and_ambiguous_pairs(dataset):
@@ -210,7 +214,11 @@ def test_two_splits_cannot_share_a_label(tmp_path):
     train_label.unlink()
     val_image.unlink()
     counts = validate_dataset(tmp_path)["error_counts"]
-    assert counts == {"missing_annotation": 1, "orphan_annotation": 1, "empty_dataset": 1}
+    assert counts == {
+        "missing_annotation": 1,
+        "orphan_annotation": 1,
+        "empty_dataset": 1,
+    }
 
 
 @pytest.mark.parametrize(
@@ -224,7 +232,9 @@ def test_bad_config_does_not_stop_checks(dataset, config):
 
 
 def test_missing_structure(tmp_path):
-    assert validate_dataset(tmp_path / "missing")["error_counts"] == {"missing_dataset": 1}
+    assert validate_dataset(tmp_path / "missing")["error_counts"] == {
+        "missing_dataset": 1
+    }
     assert validate_dataset(tmp_path)["error_counts"] == {
         "missing_config": 1,
         "missing_directory": 2,
@@ -283,4 +293,6 @@ def test_unexpected_error_returns_two(dataset, tmp_path, monkeypatch):
         raise RuntimeError("Unexpected failure")
 
     monkeypatch.setattr("src.data.validate.validate_dataset", fail)
-    assert main(["--dataset", str(dataset), "--output", str(tmp_path / "out.json")]) == 2
+    assert (
+        main(["--dataset", str(dataset), "--output", str(tmp_path / "out.json")]) == 2
+    )
