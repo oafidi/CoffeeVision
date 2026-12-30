@@ -14,6 +14,7 @@ from src.data.extract_timestamps import (
 
 STEP = 34  # pixels between two digits
 
+
 def style(name, order, gap):
     """A drawn clock: 8 digits for the date, a gap, then 6 digits for the time."""
     scale = 64 / 51
@@ -69,7 +70,9 @@ def extractor(labelled):
 @pytest.mark.parametrize("size", [(1920, 1080), (1137, 225)])
 def test_clock_is_found_in_the_upper_right_quarter(size):
     frame = draw(STYLES[0], "2025-03-14 10:23:45", size=size)
-    left, top, right, bottom = ClockFinder().find(frame)
+    box = ClockFinder().find(frame)
+    assert box is not None
+    left, top, right, bottom = box
     rows, columns = np.nonzero(frame.max(axis=2) > 200)
     assert left <= columns.min() and right > columns.max()
     assert top <= rows.min() and bottom > rows.max()
