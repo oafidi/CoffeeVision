@@ -4,80 +4,171 @@ import cv2
 import numpy as np
 import pytest
 
-from src.data import extract_timestamps as ocr
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [
-        ("29-02-2024 23:59:59", "2024-02-29 23:59:59"),
-        ("2025/03/22 22.45.49", "2025-03-22 22:45:49"),
-        ("/Q1 -O3-2025 I8:0l:49", "2025-03-01 18:01:49"),
-        ("29-02-2025 12:34:56", ""),
-        ("31-04-2025 12:34:56", ""),
-        ("2025-03-22 24:00:00", ""),
-        ("2025-03-22 22:45", ""),
-        ("2025-03-22 2?:45:49", ""),
-        ("2025-03-22 22:45:49 extra", ""),
-    ],
+from src.data import extract_timestamps as module
+from src.data.extract_timestamps import (
+    ClockFinder,
+    ClockStyle,
+    TimestampExtractor,
+    main,
 )
-def test_normalize(raw, expected):
-    assert ocr.normalize(raw) == expected
+
+STEP = 34  # pixels between two digits
+
+def style(name, order, gap):
+    """A drawn clock: 8 digits for the date, a gap, then 6 digits for the time."""
+    scale = 64 / 51
+    lefts = tuple(round((i * STEP + gap * (i > 7) + 8) * scale) for i in range(14))
+    return ClockStyle(
+        name=name,
+        example=f"{name}_0",
+        width=lefts[-1] + 50,
+        date_width=lefts[7] + 42,
+        digit_width=42,
+        lefts=lefts,
+        order=order,
+    )
 
 
-def test_confidence_and_raw_reading():
-    text = "01-03-2025 18:09:49"
-    assert ocr.classify(text, 0.7, 0.7).status == "valid"
-    assert ocr.classify(text, 0.69, 0.7) == ocr.Prediction(text, "", 0.69, "unreadable")
-    assert ocr.classify(text, float("nan"), 0.7) == ocr.Prediction(text)
-    assert ocr.classify("31-02-2025 12:34:56", 0.9, 0.7).status == "invalid"
+STYLES = (
+    style("day_first", "%d%m%Y%H%M%S", 10),
+    style("year_first", "%Y%m%d%H%M%S", 30),
+)
+TIMES = ["10:23:45", "16:07:58", "19:34:20", "08:59:16", "23:48:07", "12:36:49"]
 
 
-@pytest.mark.parametrize("width, height", [(320, 180), (1920, 1080)])
-def test_relative_region(width, height):
-    frame = np.zeros((height, width, 3), dtype=np.uint8)
-    crop, found = ocr.locate(frame, (0.0, 0.5, 0.75, 1.0), fixed=True)
-    assert found and crop.shape == (height // 2, width * 3 // 4, 3)
-    assert ocr.predict(frame, None, ocr.Settings()).status == "missing"
-    frame[-1, -1] = 255
-    assert ocr.predict(frame, None, ocr.Settings()).status == "unreadable"
+def draw(clock_style, timestamp, digits=14, background=60, size=(1600, 900)):
+    """Draw the first digits of a clock at the upper right of a frame."""
+    frame = np.full((size[1], size[0], 3), background, dtype=np.uint8)
+    gap = 10 if clock_style.name == "day_first" else 30
+    for i, digit in enumerate(clock_style.digits(timestamp)[:digits]):
+        x = size[0] - 560 + i * STEP + gap * (i > 7)
+        cv2.putText(frame, digit, (x, 90), cv2.FONT_HERSHEY_DUPLEX, 1.8, (255,) * 3, 3)
+    return frame
 
 
-@pytest.mark.parametrize("params", [{"roi": (0, 1, 1, 0)}, {"block": 4}, {"confidence": 1.1}])
-def test_invalid_settings(params):
-    with pytest.raises(ValueError):
-        ocr.Settings(**params)
+@pytest.fixture(scope="module")
+def labelled():
+    frames, labels = {}, {}
+    for clock_style in STYLES:
+        for i, time in enumerate(TIMES):
+            image_id = f"{clock_style.name}_{i}"
+            timestamp = f"2025-03-14 {time}"
+            labels[image_id] = {"timestamp": timestamp, "camera": clock_style.name}
+            background = 10 + 10 * i
+            frames[image_id] = draw(clock_style, timestamp, background=background)
+    return frames, labels
 
 
-def test_retry_only_after_rejection(monkeypatch):
-    text = "22-03-2025 22:45:49"
-    readings = iter([("partial", 0.8), (text, 0.94), (text, 0.88)])
-    monkeypatch.setattr(ocr, "read_text", lambda engine, image: next(readings))
-    crop = np.zeros((32, 320, 3), dtype=np.uint8)
-    for score in (0.94, 0.88):
-        assert ocr.recognize(crop, None, ocr.Settings()) == ocr.Prediction(
-            text, "2025-03-22 22:45:49", score, "valid"
-        )
+@pytest.fixture(scope="module")
+def extractor(labelled):
+    extractor = TimestampExtractor(STYLES)
+    extractor.fit(*labelled)
+    return extractor
 
 
-def test_cli_preserves_inputs_and_continues_after_corruption(tmp_path, monkeypatch):
-    dataset = tmp_path / "raw"
-    images = dataset / "images"
+@pytest.mark.parametrize("size", [(1920, 1080), (1137, 225)])
+def test_clock_is_found_in_the_upper_right_quarter(size):
+    frame = draw(STYLES[0], "2025-03-14 10:23:45", size=size)
+    left, top, right, bottom = ClockFinder().find(frame)
+    rows, columns = np.nonzero(frame.max(axis=2) > 200)
+    assert left <= columns.min() and right > columns.max()
+    assert top <= rows.min() and bottom > rows.max()
+
+
+def test_no_clock():
+    assert ClockFinder().crop(np.full((900, 1600, 3), 60, dtype=np.uint8)) is None
+
+
+@pytest.mark.parametrize("clock_style", STYLES, ids=lambda s: s.name)
+@pytest.mark.parametrize("background", [20, 40])
+def test_reads_new_times_of_each_camera(extractor, clock_style, background):
+    for timestamp in ("2025-03-14 21:50:37", "2025-03-14 09:18:42"):
+        result = extractor.read(draw(clock_style, timestamp, background=background))
+        assert (result.timestamp, result.status) == (timestamp, "read")
+        assert result.confidence >= module.MIN_CONFIDENCE
+
+
+@pytest.mark.parametrize("background", [90, 110])
+def test_low_contrast_never_gives_a_wrong_time(extractor, background):
+    frame = draw(STYLES[0], "2025-03-14 21:50:37", background=background)
+    assert extractor.read(frame).status in ("doubtful", "no_clock")
+
+
+def test_cut_clock_is_doubtful(extractor):
+    result = extractor.read(draw(STYLES[0], "2025-03-14 21:50:37", digits=11))
+    assert (result.timestamp, result.status) == ("", "doubtful")
+
+
+def test_impossible_time_is_doubtful(extractor, monkeypatch):
+    monkeypatch.setattr(ClockStyle, "digits", lambda self, _: "14032025216137")
+    result = extractor.read(draw(STYLES[0], ""))
+    assert (result.timestamp, result.status) == ("", "doubtful")
+
+
+@pytest.fixture
+def dataset(labelled, tmp_path, monkeypatch):
+    frames, labels = labelled
+    images = tmp_path / "clean/images"
     images.mkdir(parents=True)
-    (images / "frame.jpg").write_bytes(b"corrupt")
-    (dataset / "annotation.txt").write_text("unchanged")
-    assert cv2.imwrite(str(images / "frame.png"), np.zeros((100, 500, 3), dtype=np.uint8))
-    before = {p: p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
-    output = tmp_path / "metadata/timestamps.csv"
-    monkeypatch.setattr(ocr, "build_engine", lambda height: None)
-    monkeypatch.setattr(ocr, "read_text", lambda engine, image: ("2025-03-22 22:45:49", 0.9))
-    assert ocr.main(["--dataset", str(dataset), "--output", str(output), "--fixed-roi"]) == 0
-    with output.open(encoding="utf-8", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    assert len(rows) == 2
-    assert rows[0]["status"] == "unreadable" and rows[0]["timestamp"] == ""
-    assert rows[1]["status"] == "valid" and rows[1]["confidence"] == "0.9"
-    assert rows[0]["image_id"] != rows[1]["image_id"]
-    with pytest.raises(ValueError):
-        ocr.extract_dataset(dataset, dataset / "results.csv")
-    assert before == {p: p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
+    for image_id, frame in frames.items():
+        cv2.imwrite(str(images / f"{image_id}.png"), frame)
+    new = draw(STYLES[1], "2025-03-14 21:50:37")
+    cv2.imwrite(str(images / "new.png"), new)
+    cv2.imwrite(str(images / "close_up.JPG"), new[400:, :600])
+    with (tmp_path / "labels.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["image_id", "timestamp", "camera"])
+        writer.writerows([i, *label.values()] for i, label in labels.items())
+    monkeypatch.setattr(
+        module, "TimestampExtractor", lambda: TimestampExtractor(STYLES)
+    )
+    return tmp_path
+
+
+def run(folder, output="metadata/timestamps.csv"):
+    paths = {"dataset": "clean", "labels": "labels.csv", "output": output}
+    return main([x for k, v in paths.items() for x in (f"--{k}", str(folder / v))])
+
+
+def test_command_writes_one_row_per_image(dataset, labelled):
+    assert run(dataset) == 0
+    with (dataset / "metadata/timestamps.csv").open(newline="") as stream:
+        rows = {row["image_id"]: row for row in csv.DictReader(stream)}
+    assert len(rows) == len(labelled[1]) + 2
+    for image_id, label in labelled[1].items():
+        assert rows[image_id]["timestamp"] == label["timestamp"]
+        assert rows[image_id]["status"] == "verified"
+    assert rows["new"]["timestamp"] == "2025-03-14 21:50:37"
+    assert rows["new"]["status"] == "read"
+    assert rows["close_up"]["timestamp"] == ""
+    assert rows["close_up"]["status"] == "no_clock"
+
+
+@pytest.mark.parametrize("output", ["clean/times.csv", "labels.csv", "times.txt"])
+def test_unsafe_output_is_refused(dataset, output):
+    before = (dataset / "labels.csv").read_bytes()
+    with pytest.raises(SystemExit):
+        run(dataset, output)
+    assert (dataset / "labels.csv").read_bytes() == before
+
+
+def test_errors_keep_the_previous_file(dataset, capsys):
+    run(dataset)
+    before = (dataset / "metadata/timestamps.csv").read_bytes()
+    (dataset / "clean/images/new.png").write_bytes(b"broken")
+    with pytest.raises(SystemExit):
+        run(dataset)
+    assert "Cannot decode" in capsys.readouterr().err
+    (dataset / "clean/images/day_first_1.png").unlink()
+    with pytest.raises(SystemExit):
+        run(dataset)
+    assert "unknown images" in capsys.readouterr().err
+    assert (dataset / "metadata/timestamps.csv").read_bytes() == before
+
+
+def test_unknown_camera_is_refused(dataset, capsys):
+    path = dataset / "labels.csv"
+    path.write_text(path.read_text().replace("year_first\n", "camera_9\n"))
+    with pytest.raises(SystemExit):
+        run(dataset)
+    assert "Unknown camera" in capsys.readouterr().err

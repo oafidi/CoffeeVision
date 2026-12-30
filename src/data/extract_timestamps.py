@@ -1,306 +1,313 @@
+"""Read the date and time printed by the cameras.
+
+The method was chosen in notebooks/02_ocr_analysis.ipynb:
+find the clock, align it, cut its 14 digits, and read them with HOG + SVM.
+"""
+
 import argparse
 import csv
-import logging
-import math
-import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from importlib.resources import files
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import NamedTuple
 
 import cv2
 import numpy as np
-from rapidocr_onnxruntime.ch_ppocr_v3_rec.text_recognize import TextRecognizer
+from sklearn.svm import LinearSVC
 
 from .validate import FORMATS
 
-ROI = (0.5, 0.0, 1.0, 0.13)
-STRATEGIES = (
-    "original",
-    "gray",
-    "bicubic",
-    "clahe",
-    "otsu",
-    "adaptive",
-    "denoise",
-    "gray+bicubic",
-    "bicubic+clahe",
-    "clahe+otsu",
-    "denoise+adaptive",
-    "bicubic+denoise+clahe",
-    "denoise+otsu",
-    "adaptive+bicubic",
+HEIGHT = 64
+MIN_CONFIDENCE = 0.6
+
+
+@dataclass(frozen=True)
+class ClockStyle:
+    """How one camera prints its clock, in pixels at the common height."""
+
+    name: str
+    example: str
+    width: int
+    date_width: int
+    digit_width: int
+    lefts: tuple[int, ...]
+    order: str
+
+    def digits(self, timestamp: str) -> str:
+        """The 14 digits of a timestamp, as this camera displays them."""
+        return datetime.fromisoformat(timestamp).strftime(self.order)
+
+
+# camera_1: white digits with a thick black outline, day first
+# camera_2: thin white digits with a very fine dark border, year first
+STYLES = (
+    ClockStyle(
+        name="camera_1",
+        example="image_059",
+        width=665,
+        date_width=350,
+        digit_width=36,
+        lefts=(10, 35, 111, 146, 213, 247, 281, 315, 372, 417, 485, 519, 586, 620),
+        order="%d%m%Y%H%M%S",
+    ),
+    ClockStyle(
+        name="camera_2",
+        example="image_323",
+        width=600,
+        date_width=330,
+        digit_width=32,
+        lefts=(10, 45, 80, 115, 171, 206, 262, 297, 349, 384, 435, 470, 521, 556),
+        order="%Y%m%d%H%M%S",
+    ),
 )
 
 
 @dataclass(frozen=True)
-class Settings:
-    roi: tuple[float, float, float, float] = ROI
-    fixed: bool = False
-    strategy: str = "original"
-    fallback: str | None = "clahe"
-    confidence: float = 0.70
-    height: int = 48
-    scale: float = 2.0
-    clip: float = 2.0
-    block: int = 31
-    offset: float = 7
+class Reading:
+    """The result for one image: verified, read, doubtful or no_clock."""
 
-    def __post_init__(self):
-        x0, y0, x1, y1 = self.roi
-        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
-            raise ValueError("ROI must satisfy 0 <= left < right <= 1 and 0 <= top < bottom <= 1")
-        if not 0 <= self.confidence <= 1 or self.height not in (32, 48):
-            raise ValueError("Invalid recognition confidence or input height")
-        if not (0 < self.scale <= 8 and 0 < self.clip < math.inf and math.isfinite(self.offset)):
-            raise ValueError("Invalid scale, contrast limit or threshold offset")
-        if self.block < 3 or self.block % 2 == 0:
-            raise ValueError("Adaptive threshold block must be odd and at least 3")
-        if self.strategy not in STRATEGIES or (self.fallback and self.fallback not in STRATEGIES):
-            raise ValueError("Unknown preprocessing strategy")
-
-
-class Prediction(NamedTuple):
-    raw_ocr_text: str = ""
+    status: str
     timestamp: str = ""
     confidence: float | None = None
-    status: str = "unreadable"
 
 
-def build_engine(height: int = 48) -> TextRecognizer:
-    model = files("rapidocr_onnxruntime") / "models/ch_PP-OCRv3_rec_infer.onnx"
-    return TextRecognizer(
-        {
-            "use_cuda": False,
-            "model_path": str(model),
-            "rec_img_shape": [3, height, 320],
-            "rec_batch_num": 1,
+class ClockFinder:
+    """Step 1: find the clock in the upper-right quarter of an image."""
+
+    def find(self, frame: np.ndarray) -> tuple[int, int, int, int] | None:
+        """Return the box of the clock (left, top, right, bottom), or None."""
+        height, width = frame.shape[:2]
+        bottom, left = round(height / 2), round(width / 2)
+        quarter = frame[:bottom, left:]
+        if min(quarter.shape[:2]) < 2:
+            return None
+        gray = cv2.cvtColor(quarter, cv2.COLOR_BGR2GRAY).astype(np.int16)
+        edges = np.abs(np.diff(gray, axis=1)) > 85
+
+        # The rows of the clock have the most edges.
+        counts = edges.sum(axis=1)
+        rows = np.flatnonzero(counts >= max(24, counts.max() * 0.40))
+        if rows.size < 5:
+            return None
+        rows = max(self.split(rows, gap=6), key=len)
+        y0, y1 = int(rows[0]), int(rows[-1]) + 1
+        size = y1 - y0
+
+        counts = edges[y0:y1].sum(axis=0)
+        columns = np.flatnonzero(counts >= max(2, size * 0.09))
+        if size < 8 or not columns.size:
+            return None
+        columns = max(self.split(columns, gap=1.45 * size), key=np.ptp)
+
+        margin = round(0.23 * size)
+        x0 = max(left, left + int(columns[0]) - margin)
+        x1 = min(width, left + int(columns[-1]) + margin + 2)
+        if not 8 <= (x1 - x0) / size <= 21:
+            return None
+        return x0, max(0, y0 - margin), x1, min(bottom, y1 + margin)
+
+    def crop(self, frame: np.ndarray) -> np.ndarray | None:
+        """Return the clock in grayscale, or None if there is no complete clock."""
+        box = self.find(frame)
+        if box is None:
+            return None
+        x0, y0, x1, y1 = box
+        return cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+
+    @staticmethod
+    def split(positions: np.ndarray, gap: float) -> list[np.ndarray]:
+        """Cut a list of positions where two neighbours are too far apart."""
+        return np.split(positions, np.flatnonzero(np.diff(positions) > gap) + 1)
+
+
+class DigitClassifier:
+    """Step 3: recognise the digits of all the cameras with HOG and one linear SVM."""
+
+    def __init__(self) -> None:
+        self.model = LinearSVC(C=1, random_state=0)
+
+    def fit(self, digits: Sequence[np.ndarray], values: Sequence[str]) -> None:
+        self.model.fit([self.hog(digit) for digit in digits], values)
+
+    def predict(self, digits: Sequence[np.ndarray]) -> tuple[str, float]:
+        """Return the digits and the confidence of the least certain one."""
+        scores = self.model.decision_function([self.hog(digit) for digit in digits])
+        values = "".join(self.model.classes_[scores.argmax(axis=1)])
+        scores.sort(axis=1)
+        return values, float((scores[:, -1] - scores[:, -2]).min())
+
+    @staticmethod
+    def hog(digit: np.ndarray) -> np.ndarray:
+        """Count the edges in 9 directions, in cells of 8 x 8 pixels."""
+        digit = cv2.resize(digit, (32, 64))
+        dx = cv2.Sobel(digit, cv2.CV_32F, 1, 0, ksize=1)
+        dy = cv2.Sobel(digit, cv2.CV_32F, 0, 1, ksize=1)
+        strength, angle = np.hypot(dx, dy), np.degrees(np.arctan2(dy, dx)) % 180
+        rows, columns = np.mgrid[:64, :32] // 8
+        index = (rows * 4 + columns) * 9 + (angle // 20).astype(int) % 9
+        cells = np.bincount(index.ravel(), strength.ravel(), minlength=8 * 4 * 9)
+        cells = cells.reshape(8, 4, 9)
+
+        blocks = [
+            cells[y : y + 2, x : x + 2].ravel() for y in range(7) for x in range(3)
+        ]
+        return np.concatenate([b / (np.linalg.norm(b) + 1e-3) for b in blocks])
+
+
+class CameraReader:
+    """Step 2: align the clocks of one camera and cut their digits."""
+
+    def __init__(self, style: ClockStyle) -> None:
+        self.style = style
+        self.date = np.empty((0, 0), np.float32)
+
+    def fit_date(self, clocks: dict[str, np.ndarray]) -> None:
+        """Start from one example, then use the average date, which is cleaner."""
+        example = clocks[self.style.example]
+        average = self.resize(example, HEIGHT / example.shape[0]).astype(np.float32)
+        self.date = average[:, : self.style.date_width]
+        for _ in range(2):
+            average = np.mean([self.align(c)[1] for c in clocks.values()], axis=0)
+            self.date = average[:, : self.style.date_width]
+
+    def align(self, clock: np.ndarray) -> tuple[float, np.ndarray]:
+        """Resize and shift a clock to match the reference date, with its score."""
+        width = self.style.width
+        best_score, best = -1.0, np.zeros((HEIGHT, width), np.float32)
+        for scale in np.arange(0.92, 1.081, 0.01) * HEIGHT / clock.shape[0]:
+            image = self.resize(clock, scale)
+            image = cv2.copyMakeBorder(image, 10, 10, 16, width, cv2.BORDER_REPLICATE)
+            image = image.astype(np.float32)
+            area = image[:, : self.date.shape[1] + 70]
+            scores = cv2.matchTemplate(
+                area, self.date[6:-6, 6:-6], cv2.TM_CCOEFF_NORMED
+            )
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score > best_score:
+                left, top = max(x - 6, 0), max(y - 6, 0)
+                best_score = score
+                best = image[top : top + HEIGHT, left : left + width]
+        return best_score, best
+
+    def cut(self, aligned: np.ndarray) -> list[np.ndarray]:
+        """Cut the 14 digits at their fixed positions."""
+        return [aligned[:, x : x + self.style.digit_width] for x in self.style.lefts]
+
+    @staticmethod
+    def resize(image: np.ndarray, scale: float) -> np.ndarray:
+        method = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        return cv2.resize(image, None, fx=scale, fy=scale, interpolation=method)
+
+
+class TimestampExtractor:
+    """Run all the steps on a dataset and save the result."""
+
+    def __init__(self, styles: Sequence[ClockStyle] = STYLES) -> None:
+        self.finder = ClockFinder()
+        self.cameras = {style.name: CameraReader(style) for style in styles}
+        self.classifier = DigitClassifier()
+
+    def fit(self, frames: dict[str, np.ndarray], labels: dict[str, dict]) -> None:
+        """Learn the date of each camera, then the digits of all the cameras."""
+        digits, values = [], []
+        for name, camera in self.cameras.items():
+            ids = [i for i, label in labels.items() if label["camera"] == name]
+            clocks = {i: self.finder.crop(frames[i]) for i in ids}
+            clocks = {i: clock for i, clock in clocks.items() if clock is not None}
+            camera.fit_date(clocks)
+            for image_id, clock in clocks.items():
+                digits += camera.cut(camera.align(clock)[1])
+                values += camera.style.digits(labels[image_id]["timestamp"])
+        self.classifier.fit(digits, values)
+
+    def read(self, frame: np.ndarray) -> Reading:
+        """Read an image with the camera whose date looks the most similar."""
+        clock = self.finder.crop(frame)
+        if clock is None:
+            return Reading("no_clock")
+        results = [(camera, *camera.align(clock)) for camera in self.cameras.values()]
+        camera, _, aligned = max(results, key=lambda result: result[1])
+        digits, confidence = self.classifier.predict(camera.cut(aligned))
+        return self.check(digits, confidence, camera.style.order)
+
+    @staticmethod
+    def check(digits: str, confidence: float, order: str) -> Reading:
+        """Refuse an impossible or uncertain time."""
+        try:
+            time = datetime.strptime(digits, order)
+        except ValueError:
+            return Reading("doubtful", confidence=confidence)
+        if confidence < MIN_CONFIDENCE:
+            return Reading("doubtful", confidence=confidence)
+        return Reading("read", time.isoformat(sep=" "), confidence)
+
+    def run(self, dataset: Path, labels_path: Path) -> dict[str, Reading]:
+        """Learn from the labelled images, then read all the others."""
+        labels = self.load_labels(labels_path)
+        folder = dataset / "images"
+        if not folder.is_dir():
+            raise ValueError(f"Missing image directory {folder}")
+        files = [p for p in folder.iterdir() if p.suffix.lower() in FORMATS]
+        paths = {path.stem: path for path in sorted(files)}
+        missing = labels.keys() - paths.keys()
+        if missing:
+            raise ValueError(f"Labels refer to unknown images: {sorted(missing)}")
+        self.fit({i: self.load_image(paths[i]) for i in labels}, labels)
+        return {
+            image_id: Reading("verified", labels[image_id]["timestamp"])
+            if image_id in labels
+            else self.read(self.load_image(path))
+            for image_id, path in paths.items()
         }
-    )
 
+    def load_labels(self, path: Path) -> dict[str, dict]:
+        """Read the clocks checked by hand: image_id, timestamp, camera."""
+        with path.open(encoding="utf-8", newline="") as stream:
+            labels = {row["image_id"]: row for row in csv.DictReader(stream)}
+        for image_id, label in labels.items():
+            datetime.fromisoformat(label["timestamp"])
+            if label.get("camera") not in self.cameras:
+                raise ValueError(f"Unknown camera for {image_id}")
+        return labels
 
-def find_region(
-    frame: np.ndarray, roi=ROI, fixed: bool = False
-) -> tuple[tuple[int, int, int, int], bool]:
-    height, width = frame.shape[:2]
-    left, top, right, bottom = (
-        round(p * size) for p, size in zip(roi, (width, height, width, height))
-    )
-    window = left, top, right, bottom
-    patch = frame[top:bottom, left:right]
-    if min(patch.shape[:2]) < 2:
-        return window, False
-    if fixed:
-        return window, True
-    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
-    edges = np.abs(np.diff(gray.astype(np.int16), axis=1)) > 85
-    rows = edges.sum(axis=1)
-    active = np.flatnonzero(rows >= max(24, rows.max() * 0.40))
-    if active.size < 5:
-        return window, False
-    runs = np.split(active, np.flatnonzero(np.diff(active) > 6) + 1)
-    band = max(runs, key=len)
-    y0, y1 = int(band[0]), int(band[-1]) + 1
-    h = y1 - y0
-    columns = np.flatnonzero(edges[y0:y1].sum(axis=0) >= max(2, h * 0.09))
-    if h < 8 or not columns.size:
-        return window, False
-    groups = np.split(columns, np.flatnonzero(np.diff(columns) > 1.45 * h) + 1)
-    text = max(groups, key=lambda g: g[-1] - g[0])
-    margin = round(0.23 * h)
-    x0 = max(left, left + int(text[0]) - margin)
-    x1 = min(right, left + int(text[-1]) + margin + 2)
-    bounds = x0, max(top, top + y0 - margin), x1, min(bottom, top + y1 + margin)
-    return bounds, 8 <= (x1 - x0) / h <= 21
+    @staticmethod
+    def load_image(path: Path) -> np.ndarray:
+        frame = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            raise ValueError(f"Cannot decode {path}")
+        return frame
 
-
-def locate(frame: np.ndarray, roi=ROI, fixed: bool = False) -> tuple[np.ndarray, bool]:
-    (left, top, right, bottom), found = find_region(frame, roi, fixed)
-    return frame[top:bottom, left:right], found
-
-
-def read_text(engine: TextRecognizer, crop: np.ndarray) -> tuple[str, float]:
-    if crop.ndim == 2:
-        crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
-    text, score = engine(crop)[0][0]
-    return text, float(score)
-
-
-def preprocess(crop: np.ndarray, strategy: str, settings: Settings) -> np.ndarray:
-    image = crop
-    for step in strategy.split("+"):
-        if step == "original":
-            continue
-        if step == "bicubic":
-            image = cv2.resize(
-                image, None, fx=settings.scale, fy=settings.scale, interpolation=cv2.INTER_CUBIC
-            )
-            continue
-        if image.ndim == 3:
-            image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        if step == "clahe":
-            image = cv2.createCLAHE(clipLimit=settings.clip, tileGridSize=(8, 8)).apply(image)
-        elif step == "otsu":
-            image = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
-        elif step == "adaptive":
-            image = cv2.adaptiveThreshold(
-                image,
-                255,
-                cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                cv2.THRESH_BINARY,
-                settings.block,
-                settings.offset,
-            )
-        elif step == "denoise":
-            image = cv2.medianBlur(image, 3)
-        elif step != "gray":
-            raise ValueError(f"Unknown preprocessing step {step}")
-    return image
-
-
-def normalize(text: str) -> str:
-    compact = re.sub(r"\s+", "", text).translate(
-        str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1", "|": "1"})
-    )
-    compact = compact.strip("/.,")
-    compact = re.sub(r"^Q(?=[0-9][-./])", "0", compact)
-    match = re.fullmatch(
-        r"([0-9]{4}[-./][0-9]{2}[-./][0-9]{2}|[0-9]{2}[-./][0-9]{2}[-./][0-9]{4})([0-9]{2})[:./]([0-9]{2})[:./]([0-9]{2})",
-        compact,
-    )
-    if not match:
-        return ""
-    date, hour, minute, second = match.groups()
-    first, month, last = re.split(r"[-./]", date)
-    year, day = (first, last) if len(first) == 4 else (last, first)
-    try:
-        return datetime(*map(int, (year, month, day, hour, minute, second))).isoformat(sep=" ")
-    except ValueError:
-        return ""
-
-
-def classify(text: str, score: float, threshold: float) -> Prediction:
-    if not text.strip() or not math.isfinite(score) or score < threshold:
-        return Prediction(text, "", score if math.isfinite(score) else None)
-    stamp = normalize(text)
-    return Prediction(text, stamp, score, "valid" if stamp else "invalid")
-
-
-def recognize(crop: np.ndarray, engine: TextRecognizer, settings: Settings) -> Prediction:
-    def attempt(strategy):
-        image = preprocess(crop, strategy, settings)
-        text, score = read_text(engine, image)
-        return classify(text, score, settings.confidence)
-
-    first = attempt(settings.strategy)
-    if first.timestamp or not settings.fallback or settings.fallback == settings.strategy:
-        return first
-    retry = attempt(settings.fallback)
-    return retry if retry.timestamp or not first.raw_ocr_text.strip() else first
-
-
-def predict(frame: np.ndarray, engine: TextRecognizer, settings: Settings) -> Prediction:
-    crop, found = locate(frame, settings.roi, settings.fixed)
-    if not found:
-        if np.ptp(frame) == 0:
-            return Prediction(status="missing")
-        return Prediction()
-    return recognize(crop, engine, settings)
-
-
-def image_paths(dataset: Path) -> list[Path]:
-    folder = dataset / "images" if (dataset / "images").is_dir() else dataset
-    if not folder.is_dir():
-        raise ValueError(f"Missing image directory {folder}")
-    paths = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in FORMATS)
-    if not paths:
-        raise ValueError(f"No images found in {folder}")
-    return paths
-
-
-def extract_dataset(dataset: Path, output: Path, settings: Settings = Settings()) -> Counter:
-    dataset, output = Path(dataset), Path(output)
-    if (
-        output.suffix.lower() != ".csv"
-        or output.is_symlink()
-        or output.resolve().is_relative_to(dataset.resolve())
-    ):
-        raise ValueError("Choose a CSV output outside the input dataset")
-    paths = image_paths(dataset)
-    ids = Counter(p.stem for p in paths)
-    engine = build_engine(settings.height)
-    counts = Counter()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as folder:
-        tmp = Path(folder) / "timestamps.csv"
-        with tmp.open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(["image_id", *Prediction._fields])
-            for path in paths:
-                image_id = (
-                    path.stem if ids[path.stem] == 1 else path.relative_to(dataset).as_posix()
-                )
-                try:
-                    frame = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
-                    if frame is None:
-                        raise ValueError("Image decoding failed")
-                    result = predict(frame, engine, settings)
-                except Exception:
-                    logging.getLogger(__name__).exception("Cannot process %s", path)
-                    result = Prediction()
-                writer.writerow([image_id, *result])
-                counts[result.status] += 1
-        tmp.replace(output)
-    return counts
+    @staticmethod
+    def save(readings: dict[str, Reading], output: Path) -> None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            writer.writerow(["image_id", "timestamp", "confidence", "status"])
+            for image_id, r in readings.items():
+                confidence = "" if r.confidence is None else f"{r.confidence:.2f}"
+                writer.writerow([image_id, r.timestamp, confidence, r.status])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Read camera timestamps into one CSV row per image."
-    )
+    parser = argparse.ArgumentParser(description="Read the camera clock of each image.")
     parser.add_argument("--dataset", required=True, type=Path)
+    parser.add_argument("--labels", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument(
-        "--roi",
-        nargs=4,
-        type=float,
-        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
-        default=ROI,
-        help="Normalized search window",
-    )
-    parser.add_argument(
-        "--fixed-roi", action="store_true", help="Use the supplied crop without text localization"
-    )
-    parser.add_argument("--strategy", choices=STRATEGIES, default="original")
-    parser.add_argument("--fallback", choices=(*STRATEGIES, "none"), default="clahe")
-    parser.add_argument("--min-confidence", type=float, default=0.70)
-    parser.add_argument("--height", type=int, choices=(32, 48), default=48)
-    parser.add_argument("--scale", type=float, default=2.0)
-    parser.add_argument("--clip", type=float, default=2.0)
-    parser.add_argument("--block", type=int, default=31)
-    parser.add_argument("--offset", type=float, default=7)
     args = parser.parse_args(argv)
+    output = args.output.resolve()
+    if output.suffix != ".csv" or output.is_relative_to(args.dataset.resolve()):
+        parser.error("Choose a CSV output outside the dataset")
+    if output == args.labels.resolve():
+        parser.error("The output must not replace the labels")
+    extractor = TimestampExtractor()
     try:
-        settings = Settings(
-            roi=tuple(args.roi),
-            fixed=args.fixed_roi,
-            strategy=args.strategy,
-            fallback=None if args.fallback == "none" else args.fallback,
-            confidence=args.min_confidence,
-            height=args.height,
-            scale=args.scale,
-            clip=args.clip,
-            block=args.block,
-            offset=args.offset,
-        )
-        counts = extract_dataset(args.dataset, args.output, settings)
-    except (OSError, ValueError) as exc:
+        readings = extractor.run(args.dataset, args.labels)
+        extractor.save(readings, output)
+    except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
-    print(f"{sum(counts.values())} records written to {args.output} {dict(counts)}")
+    counts = Counter(reading.status for reading in readings.values())
+    print(f"{len(readings)} images written to {args.output}: {dict(counts)}")
     return 0
 
 
