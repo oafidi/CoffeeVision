@@ -1,0 +1,106 @@
+{
+  "dataset": "/home/oafidi/Documents/CoffeeVision/data/raw",
+  "output_dataset": "/home/oafidi/Documents/CoffeeVision/data/clean",
+  "summary": {
+    "total_images_before": 721,
+    "total_images_after": 721,
+    "excluded_images": 0,
+    "corrected_annotation_files": 5
+  },
+  "class_distribution_before": {
+    "0": 95,
+    "1": 415,
+    "2": 10,
+    "3": 185,
+    "4": 651
+  },
+  "class_distribution_after": {
+    "0": 95,
+    "1": 418,
+    "2": 10,
+    "3": 186,
+    "4": 652
+  },
+  "errors_before": [
+    {
+      "file": "labels/image_030.txt",
+      "type": "box_out_of_bounds",
+      "message": "Invalid box boundaries: x=[0.4325201072, 0.555844504], y=[-2.293577982e-05, 0.2645183486]",
+      "image_id": "image_030",
+      "line": 4
+    },
+    {
+      "file": "labels/image_042.txt",
+      "type": "box_out_of_bounds",
+      "message": "Invalid box boundaries: x=[0.2925290698, 0.520494186], y=[-4.761904762e-05, 0.4882380952]",
+      "image_id": "image_042",
+      "line": 1
+    },
+    {
+      "file": "labels/image_113.txt",
+      "type": "box_out_of_bounds",
+      "message": "Invalid box boundaries: x=[0.1380215385, 0.1652769231], y=[-5.518763797e-06, 0.05676048565]",
+      "image_id": "image_113",
+      "line": 2
+    },
+    {
+      "file": "labels/image_172.txt",
+      "type": "box_out_of_bounds",
+      "message": "Invalid box boundaries: x=[0.1313207547, 0.7732075472], y=[-5.263157895e-05, 0.8379473684]",
+      "image_id": "image_172",
+      "line": 1
+    },
+    {
+      "file": "labels/image_711.txt",
+      "type": "box_out_of_bounds",
+      "message": "Invalid box boundaries: x=[0.05866539924, 0.09017110266], y=[-5.599104143e-06, 0.04638857783]",
+      "image_id": "image_711",
+      "line": 6
+    }
+  ],
+  "operation_counts": {
+    "small_box_out_of_bounds": 5
+  },
+  "operations": [
+    {
+      "image_id": "image_030",
+      "action": "correct_annotation",
+      "reason": "small_box_out_of_bounds",
+      "line": 4,
+      "before": "4 0.49418230563002685 0.13224770642201833 0.12332439678284182 0.26454128440366975",
+      "after": "4 0.49418230563002685 0.1322591743119266 0.12332439678284185 0.26451834862385321"
+    },
+    {
+      "image_id": "image_042",
+      "action": "correct_annotation",
+      "reason": "small_box_out_of_bounds",
+      "line": 1,
+      "before": "1 0.40651162790697676 0.2440952380952381 0.22796511627906976 0.4882857142857143",
+      "after": "1 0.40651162790697676 0.24411904761904762 0.22796511627906979 0.48823809523809525"
+    },
+    {
+      "image_id": "image_113",
+      "action": "correct_annotation",
+      "reason": "small_box_out_of_bounds",
+      "line": 2,
+      "before": "1 0.1516492307692308 0.02837748344370861 0.027255384615384615 0.056766004415011034",
+      "after": "1 0.15164923076923079 0.028380242825607062 0.027255384615384626 0.056760485651214124"
+    },
+    {
+      "image_id": "image_172",
+      "action": "correct_annotation",
+      "reason": "small_box_out_of_bounds",
+      "line": 1,
+      "before": "3 0.4522641509433962 0.4189473684210526 0.6418867924528302 0.838",
+      "after": "3 0.45226415094339623 0.41897368421052628 0.6418867924528302 0.83794736842105255"
+    },
+    {
+      "image_id": "image_711",
+      "action": "correct_annotation",
+      "reason": "small_box_out_of_bounds",
+      "line": 6,
+      "before": "1 0.07441825095057034 0.02319148936170213 0.03150570342205323 0.04639417693169093",
+      "after": "1 0.074418250950570336 0.023194288913773797 0.031505703422053222 0.046388577827547593"
+    }
+  ]
+}
