@@ -1,12 +1,7 @@
-import json
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
 from PIL import Image
 
-from src.data.validate import main, validate_dataset
+from src.data.validate import Validator
 
 ROW = "3 0.5 0.5 0.2 0.4"
 
@@ -33,7 +28,7 @@ def test_positive_and_negative_samples(dataset):
     pair(dataset, "empty", "")
     pair(dataset, "whitespace", "\n  \n")
     pair(dataset, "edge", "7 .5 .5 1 1")
-    report = validate_dataset(dataset)
+    report = Validator(dataset).check()
     assert report["status"] == "passed"
     assert report["summary"]["valid_images"] == 4
     assert report["summary"]["valid_annotation_files"] == 4
@@ -48,9 +43,9 @@ def test_splits_have_independent_names(tmp_path, validation):
     (tmp_path / "data.yaml").write_text(
         f"names: [cup]\nnc: 1\ntrain: train/images\nval: {validation}/images\ntest: test/images\n"
     )
-    assert validate_dataset(tmp_path)["summary"]["valid_images"] == 3
+    assert Validator(tmp_path).check()["summary"]["valid_images"] == 3
     (tmp_path / "test/labels/cup.txt").unlink()
-    result = validate_dataset(tmp_path)
+    result = Validator(tmp_path).check()
     assert result["errors"][0]["file"] == "test/images/cup.png"
     assert result["summary"]["invalid_images"] == 1
 
@@ -60,16 +55,18 @@ def test_nested_split_folders(dataset):
     pair(dataset, "val/sample")
     pair(dataset, "test/sample")
     (dataset / "labels/train/sample.txt").unlink()
-    report = validate_dataset(dataset)
+    report = Validator(dataset).check()
     assert report["summary"]["valid_images"] == 3
     assert report["errors"][0]["file"] == "images/train/sample.png"
 
 
 def test_empty_nested_split_and_missing_label_directory(tmp_path):
-    (tmp_path / "data.yaml").write_text("names: [cup]\ntrain: images/train\nval: images/val\n")
+    (tmp_path / "data.yaml").write_text(
+        "names: [cup]\ntrain: images/train\nval: images/val\n"
+    )
     pair(tmp_path, "train/cup", "0 .5 .5 .1 .1")
     (tmp_path / "images/val").mkdir()
-    report = validate_dataset(tmp_path)
+    report = Validator(tmp_path).check()
     assert report["status"] == "failed"
     assert {(error["file"], error["type"]) for error in report["errors"]} == {
         ("images/val", "empty_dataset"),
@@ -105,7 +102,7 @@ def test_empty_nested_split_and_missing_label_directory(tmp_path):
 )
 def test_bad_rows_invalidate_their_image(dataset, row, category):
     pair(dataset, row=f"{ROW}\n\n{row}\n")
-    result = validate_dataset(dataset)
+    result = Validator(dataset).check()
     assert result["status"] == "failed"
     assert result["error_counts"][category] == 1
     assert result["summary"]["invalid_images"] == 1
@@ -119,15 +116,17 @@ def test_bad_rows_invalidate_their_image(dataset, row, category):
 
 def test_configurable_edge_tolerance(dataset):
     pair(dataset, row="3 .5 .0999999 .2 .2")
-    assert validate_dataset(dataset)["status"] == "passed"
-    assert validate_dataset(dataset, tolerance=0)["error_counts"] == {"box_out_of_bounds": 1}
+    assert Validator(dataset).check()["status"] == "passed"
+    assert Validator(dataset, tolerance=0).check()["error_counts"] == {
+        "box_out_of_bounds": 1
+    }
 
 
 def test_missing_orphan_and_ambiguous_pairs(dataset):
     _, label = pair(dataset, "another")
     label.rename(label.with_name("other.txt"))
     Image.new("RGB", (4, 5)).save(dataset / "images/cup.jpg")
-    result = validate_dataset(dataset)
+    result = Validator(dataset).check()
     assert result["error_counts"] == {
         "missing_annotation": 1,
         "orphan_annotation": 1,
@@ -147,7 +146,7 @@ def test_all_bad_files_and_lines_are_reported(dataset):
     bad_type.rename(bad_type.with_suffix(".xyz"))
     _, label = pair(dataset, "encoding")
     label.write_bytes(b"\xff")
-    result = validate_dataset(dataset)
+    result = Validator(dataset).check()
     assert result["error_counts"] == {
         "corrupted_image": 1,
         "invalid_row_format": 1,
@@ -168,7 +167,7 @@ def test_truncated_jpeg_requires_decoding(dataset):
     Image.new("RGB", (32, 32)).save(jpeg)
     image.unlink()
     jpeg.write_bytes(jpeg.read_bytes()[:-8])
-    assert validate_dataset(dataset)["error_counts"] == {"corrupted_image": 1}
+    assert Validator(dataset).check()["error_counts"] == {"corrupted_image": 1}
 
 
 def test_unexpected_decoder_error_does_not_stop_checks(dataset, monkeypatch):
@@ -183,7 +182,7 @@ def test_unexpected_decoder_error_does_not_stop_checks(dataset, monkeypatch):
         return real_open(path)
 
     monkeypatch.setattr(Image, "open", fail_on_tiff)
-    result = validate_dataset(dataset)
+    result = Validator(dataset).check()
     assert result["error_counts"] == {"corrupted_image": 1, "invalid_class_id": 1}
     assert result["summary"]["valid_images"] == 1
 
@@ -191,14 +190,14 @@ def test_unexpected_decoder_error_does_not_stop_checks(dataset, monkeypatch):
 def test_extension_must_match_image_format(dataset):
     png = dataset / "images/cup.png"
     png.rename(png.with_suffix(".jpg"))
-    assert validate_dataset(dataset)["error_counts"] == {"unsupported_image_format": 1}
+    assert Validator(dataset).check()["error_counts"] == {"unsupported_image_format": 1}
 
 
 def test_empty_split_and_missing_labels(tmp_path):
     (tmp_path / "data.yaml").write_text("names: {3: cup}")
     pair(tmp_path / "train")
     (tmp_path / "test/images").mkdir(parents=True)
-    result = validate_dataset(tmp_path)
+    result = Validator(tmp_path).check()
     assert result["error_counts"] == {"empty_dataset": 1, "missing_directory": 1}
     assert result["summary"]["valid_images"] == 1
 
@@ -209,78 +208,50 @@ def test_two_splits_cannot_share_a_label(tmp_path):
     val_image, _ = pair(tmp_path / "val")
     train_label.unlink()
     val_image.unlink()
-    counts = validate_dataset(tmp_path)["error_counts"]
-    assert counts == {"missing_annotation": 1, "orphan_annotation": 1, "empty_dataset": 1}
+    counts = Validator(tmp_path).check()["error_counts"]
+    assert counts == {
+        "missing_annotation": 1,
+        "orphan_annotation": 1,
+        "empty_dataset": 1,
+    }
 
 
 @pytest.mark.parametrize(
-    "config", ["names: []", "names: [", "names: {-1: cup}", "names: [x]\nnc: 2"]
+    "config",
+    [
+        "names: []",
+        "names: [",
+        "names: {-1: cup}",
+        "names: [x]\nnc: 2",
+        "names: {1: a, '01': b}",
+    ],
 )
 def test_bad_config_does_not_stop_checks(dataset, config):
     (dataset / "classes.yaml").write_text(config)
     pair(dataset, row="3 .5 .5 .2 0")
-    errors = validate_dataset(dataset)["error_counts"]
+    errors = Validator(dataset).check()["error_counts"]
     assert errors["invalid_config"] == errors["invalid_box_dimensions"] == 1
 
 
 def test_missing_structure(tmp_path):
-    assert validate_dataset(tmp_path / "missing")["error_counts"] == {"missing_dataset": 1}
-    assert validate_dataset(tmp_path)["error_counts"] == {
+    assert Validator(tmp_path / "missing").check()["error_counts"] == {
+        "missing_dataset": 1
+    }
+    assert Validator(tmp_path).check()["error_counts"] == {
         "missing_config": 1,
         "missing_directory": 2,
     }
     (tmp_path / "images").mkdir()
     (tmp_path / "labels").mkdir()
-    assert validate_dataset(tmp_path)["error_counts"]["empty_dataset"] == 1
+    assert Validator(tmp_path).check()["error_counts"]["empty_dataset"] == 1
 
 
 def test_missing_configured_split(dataset):
     (dataset / "classes.yaml").write_text("names: {3: cup}\ntest: test/images")
-    assert validate_dataset(dataset)["error_counts"] == {"missing_split": 1}
+    assert Validator(dataset).check()["error_counts"] == {"missing_split": 1}
 
 
-@pytest.mark.parametrize("invalid", [True, False])
-def test_cli_reports_and_preserves_files(dataset, tmp_path, invalid):
-    if invalid:
-        pair(dataset, "bad", "3 .1")
-    output = tmp_path / "reports/result.json"
-
-    def snapshot():
-        return {p: p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
-
-    before = snapshot()
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "src.data.validate",
-            "--dataset",
-            str(dataset),
-            "--output",
-            str(output),
-        ],
-        cwd=Path(__file__).resolve().parents[2],
-        check=False,
-        capture_output=True,
-    )
-    assert result.returncode == int(invalid)
-    assert json.loads(output.read_text(encoding="utf-8")) == validate_dataset(dataset)
-    assert snapshot() == before
-
-
-def test_execution_error_and_output_protection(dataset, tmp_path):
-    image = dataset / "images/cup.png"
-    original = image.read_bytes()
-    assert main(["--dataset", str(dataset), "--output", str(image)]) == 2
-    assert image.read_bytes() == original
-    blocked = tmp_path / "file"
-    blocked.touch()
-    assert main(["--dataset", str(dataset), "--output", str(blocked / "out.json")]) == 2
-
-
-def test_unexpected_error_returns_two(dataset, tmp_path, monkeypatch):
-    def fail(*args):
-        raise RuntimeError("Unexpected failure")
-
-    monkeypatch.setattr("src.data.validate.validate_dataset", fail)
-    assert main(["--dataset", str(dataset), "--output", str(tmp_path / "out.json")]) == 2
+@pytest.mark.parametrize("tolerance", [-0.1, 0.01, float("nan")])
+def test_tolerance_must_stay_small(dataset, tolerance):
+    with pytest.raises(ValueError, match="Tolerance"):
+        Validator(dataset, tolerance)

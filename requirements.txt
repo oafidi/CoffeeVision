@@ -12,3 +12,4 @@ PyYAML==6.0.5
 rapidocr-onnxruntime==1.2.3
 scikit-learn==1.10.0
 seaborn==0.13.2
+ruff==0.17.8
