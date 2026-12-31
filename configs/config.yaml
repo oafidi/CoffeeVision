@@ -1,0 +1,18 @@
+augmentation: [geometric, photometric, copy_paste]
+
+augmentations:
+  geometric:
+    flip: 0.5
+    move: 0.10
+    zoom: [0.8, 1.5]
+    rotation: 5
+  photometric:
+    brightness: 0.3
+    contrast: 0.3
+    hue: 0.01
+  copy_paste:
+    classes: [juice, caffellatte]
+    probability: 0.5
+    max_objects: 2
+    distance: 0.5
+    size: [0.8, 1.2]
