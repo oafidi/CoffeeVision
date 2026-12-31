@@ -4,7 +4,12 @@ import cv2
 import numpy as np
 import pytest
 
-from src.data.find_similar import ColourHistogram, SimilarPairFinder
+from src.data.find_similar import SimilarPairFinder, SqueezeNetEmbedding
+
+
+@pytest.fixture(scope="module")
+def method():
+    return SqueezeNetEmbedding()
 
 
 def make_image(folder, name, color):
@@ -28,9 +33,9 @@ def read_pairs(path):
         return list(csv.DictReader(stream))
 
 
-def test_identical_and_different_images(dataset, tmp_path):
+def test_identical_and_different_images(dataset, tmp_path, method):
     output = tmp_path / "pairs.csv"
-    count = SimilarPairFinder(ColourHistogram()).run(dataset, output)
+    count = SimilarPairFinder(method).run(dataset, output)
     pairs = read_pairs(output)
     assert count == 1
     assert len(pairs) == 1
@@ -39,26 +44,24 @@ def test_identical_and_different_images(dataset, tmp_path):
     assert float(pairs[0]["score"]) == pytest.approx(1.0)
 
 
-def test_missing_folder_has_clear_error(tmp_path):
+def test_missing_folder_has_clear_error(tmp_path, method):
     with pytest.raises(ValueError, match="Missing image directory"):
-        SimilarPairFinder(ColourHistogram()).run(
-            tmp_path / "missing", tmp_path / "pairs.csv"
-        )
+        SimilarPairFinder(method).run(tmp_path / "missing", tmp_path / "pairs.csv")
     assert not (tmp_path / "pairs.csv").exists()
 
 
-def test_broken_image_preserves_existing_output(dataset, tmp_path):
+def test_broken_image_preserves_existing_output(dataset, tmp_path, method):
     (dataset / "images/broken.png").write_bytes(b"not an image")
     output = tmp_path / "pairs.csv"
     output.write_text("previous result", encoding="utf-8")
     with pytest.raises(ValueError, match="Cannot read image"):
-        SimilarPairFinder(ColourHistogram()).run(dataset, output)
+        SimilarPairFinder(method).run(dataset, output)
     assert output.read_text(encoding="utf-8") == "previous result"
 
 
-def test_repeatable_results_and_unchanged_images(dataset, tmp_path):
+def test_repeatable_results_and_unchanged_images(dataset, tmp_path, method):
     before = {p.name: p.read_bytes() for p in (dataset / "images").iterdir()}
-    finder = SimilarPairFinder(ColourHistogram())
+    finder = SimilarPairFinder(method)
     first, second = tmp_path / "first.csv", tmp_path / "second.csv"
     assert finder.run(dataset, first) == finder.run(dataset, second)
     assert first.read_bytes() == second.read_bytes()
@@ -66,11 +69,11 @@ def test_repeatable_results_and_unchanged_images(dataset, tmp_path):
 
 
 @pytest.mark.parametrize("threshold", [-0.1, 1.1, float("nan")])
-def test_invalid_threshold_is_rejected(threshold):
+def test_invalid_threshold_is_rejected(threshold, method):
     with pytest.raises(ValueError, match="Threshold"):
-        SimilarPairFinder(ColourHistogram(), threshold)
+        SimilarPairFinder(method, threshold)
 
 
-def test_output_cannot_modify_dataset(dataset):
+def test_output_cannot_modify_dataset(dataset, method):
     with pytest.raises(ValueError, match="outside the dataset"):
-        SimilarPairFinder(ColourHistogram()).run(dataset, dataset / "pairs.csv")
+        SimilarPairFinder(method).run(dataset, dataset / "pairs.csv")
