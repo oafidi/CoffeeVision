@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from typing import Any, cast
 
 import albumentations as A
 import numpy as np
@@ -15,16 +16,22 @@ def to_rfdetr(transforms: A.Compose) -> dict[str, dict]:
     """Turn our transforms into the format of RF-DETR: {name: settings}."""
     return {
         type(t).__name__: {**t.get_transform_init_args(), "p": t.p}
-        for t in transforms.transforms
+        for t in cast(Any, transforms.transforms)
     }
 
 
 class RFDETRSmallDetector(Detector):
-    def __init__(self, learning_rate: float, weight_decay: float) -> None:
+    def __init__(
+        self, learning_rate: float, lr_encoder: float, weight_decay: float
+    ) -> None:
         from rfdetr import RFDETRSmall  # here, because the CI does not install it
 
         self.model = RFDETRSmall()
-        self.settings = {"lr": learning_rate, "weight_decay": weight_decay}
+        self.settings = {
+            "lr": learning_rate,
+            "lr_encoder": lr_encoder,
+            "weight_decay": weight_decay,
+        }
 
     def fit(self, data: Path, transforms: A.Compose, config: Config) -> None:
         batch = config.training["batch_size"]

@@ -49,7 +49,11 @@ def config(monkeypatch):
 def test_training_uses_the_config(config, tmp_path):
     config.image_size = 960
     config.training = {"epochs": 7, "patience": 3, "batch_size": 4}
-    config.models["rfdetr_small"] = {"learning_rate": 0.002, "weight_decay": 0.1}
+    config.models["rfdetr_small"] = {
+        "learning_rate": 0.002,
+        "lr_encoder": 0.003,
+        "weight_decay": 0.1,
+    }
     model = create_model(config)
     transforms = build_transforms(config.to_dict(), config.seed)
     model.fit(tmp_path / "dataset", transforms, config)
@@ -64,6 +68,7 @@ def test_training_uses_the_config(config, tmp_path):
         "grad_accum_steps": 4,
         "seed": config.seed,
         "lr": 0.002,
+        "lr_encoder": 0.003,
         "weight_decay": 0.1,
         "multi_scale": False,
         "scale_jitter": False,
