@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import albumentations as A
 import numpy as np
+import pandas as pd
 
 from ..augment import CLASS_NAMES
 from ..config import Config
@@ -54,9 +55,23 @@ class RFDETRSmallDetector(Detector):
             multi_scale=False,  # these two also resize the images at random
             scale_jitter=False,
             tensorboard=False,
+            compute_val_loss=True,  # for the loss chart
             **self.settings,
         )
         self.checkpoint = output / "checkpoint_best_total.pth"
+        self.metrics = output / "metrics.csv"
+
+    def history(self) -> pd.DataFrame:
+        # Each epoch has several rows, and each row has only some of the values.
+        table = pd.read_csv(self.metrics).groupby("epoch").last().reset_index()
+        return pd.DataFrame(
+            {
+                "epoch": table["epoch"] + 1,  # RF-DETR starts at 0
+                "train_loss": table["train/loss"],
+                "validation_loss": table["val/loss"],
+                "mAP50-95": table["val/mAP_50_95"],
+            }
+        ).dropna(subset=["train_loss", "mAP50-95"])
 
     def predict(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         results = self.model.predict(

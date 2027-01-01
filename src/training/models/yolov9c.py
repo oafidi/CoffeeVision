@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import albumentations as A
 import numpy as np
+import pandas as pd
 
 from ..config import Config
 from .base import Detector
@@ -60,6 +61,19 @@ class YOLOv9c(Detector):
             exist_ok=True,
             **self.settings,
             **NO_DEFAULTS,
+        )
+        self.results = data.parent / "yolov9c/results.csv"
+
+    def history(self) -> pd.DataFrame:
+        table = pd.read_csv(self.results, skipinitialspace=True)
+        parts = ["box_loss", "cls_loss", "dfl_loss"]  # the loss is their sum
+        return pd.DataFrame(
+            {
+                "epoch": table["epoch"],
+                "train_loss": table[[f"train/{part}" for part in parts]].sum(axis=1),
+                "validation_loss": table[[f"val/{part}" for part in parts]].sum(axis=1),
+                "mAP50-95": table["metrics/mAP50-95(B)"],
+            }
         )
 
     def predict(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

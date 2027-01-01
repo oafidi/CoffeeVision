@@ -6,7 +6,7 @@ import pytest
 
 from src.training import evaluate as module
 from src.training.dataset import write_labels
-from src.training.evaluate import evaluate
+from src.training.evaluate import confusion_matrix, evaluate
 
 COFFEE, TEA = 1, 3
 # Boxes in a 640 image: one big coffee and one small tea, then one big coffee.
@@ -108,6 +108,30 @@ def test_first_image_is_not_in_the_time(tmp_path, monkeypatch):
     real = [*REAL, NOTHING]
     scores = evaluate(SlowModel(real), prepared(tmp_path, real))
     assert scores["ms_per_image"] == pytest.approx(20)
+
+
+def test_confusion_matrix_counts_each_kind_of_mistake(tmp_path):
+    big, small = REAL[0][0]
+    answers = [
+        # The coffee is found twice, and the tea is found as a coffee.
+        ([big, big, small], [COFFEE, COFFEE, COFFEE]),
+        NOTHING,  # the second coffee is missed
+    ]
+    matrix = confusion_matrix(FakeModel(answers), prepared(tmp_path))
+    nothing = 5
+    expected = np.zeros((6, 6), dtype=int)
+    expected[COFFEE, COFFEE] = 1
+    expected[nothing, COFFEE] = 1
+    expected[TEA, COFFEE] = 1
+    expected[COFFEE, nothing] = 1
+    assert matrix.tolist() == expected.tolist()
+
+
+def test_confusion_matrix_ignores_weak_predictions(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "CONFIDENCE", 0.95)  # the fake model gives 0.9
+    matrix = confusion_matrix(FakeModel(REAL), prepared(tmp_path))
+    assert matrix[:, 5].tolist() == [0, 2, 0, 1, 0, 0]
+    assert matrix.sum() == 3
 
 
 def test_folder_without_images_stops(tmp_path):

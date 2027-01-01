@@ -3,11 +3,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
 from src.training import models, train
 from src.training.config import Config
+from src.training.models.base import HISTORY
 from tests.unit.test_training_dataset import project
 
 
@@ -30,6 +32,10 @@ class FakeModel(models.Detector):
     def load(self, folder):
         self.confidence = float((folder / "model.txt").read_text())
 
+    def history(self):
+        rows = [[1, 3, 3, 0.1], [2, 2, 2, 0.3], [3, 1, 3, 0.2]]
+        return pd.DataFrame(rows, columns=HISTORY)
+
 
 def test_training_works_from_start_to_finish(tmp_path, monkeypatch):
     config, clean, splits = project(tmp_path, ["geometric", "copy_paste"])
@@ -48,7 +54,10 @@ def test_training_works_from_start_to_finish(tmp_path, monkeypatch):
     assert model.predict(None)[2].tolist() == [0.5]
     scores = json.loads((output / "scores.json").read_text())
     assert scores["mAP50-95"] == 0  # the fake model never finds the real drink
-    assert "ms_per_image" in scores
+    assert "ms_per_image" in scores and "training_minutes" in scores
+    assert (scores["best_epoch"], scores["epochs"]) == (2, 3)
+    for chart in ("map.png", "loss.png", "confusion_matrix.png"):
+        assert (output / chart).exists()
 
 
 def test_model_receives_the_images_and_the_transforms(tmp_path, monkeypatch):

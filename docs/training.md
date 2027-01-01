@@ -2,7 +2,13 @@
 
 Each experiment is a pull request that changes `configs/config.yaml`. The training runs on the Kaggle account of the member who pushed, and the results appear as a comment in the pull request.
 
-For now, `kaggle/run.py` only saves **fake scores**, to test the setup. The real training is connected when the first model and the evaluation are ready.
+```mermaid
+flowchart LR
+    A["Pull request<br/>from exp/**"] --> B["Training<br/>on Kaggle"]
+    B --> C["Scores and charts"]
+    C --> D[("MLflow")]
+    C --> E["Comment in<br/>the pull request"]
+```
 
 ## Start an experiment
 
@@ -24,6 +30,22 @@ Then open a pull request to `main`.
 
 All the runs are in the MLflow experiment `/coffee_vision` on Databricks.
 
+## Read the results
+
+| Result | Comment | MLflow |
+| --- | --- | --- |
+| Scores, best epoch and training time | Table | Metrics |
+| mAP50-95 and loss of each epoch | Charts | Charts and metrics `epoch/...`, to compare runs |
+| Confusion matrix | Chart | `charts` folder |
+
+- **Confusion matrix:** it counts the boxes with a confidence of at least 0.25. The `missed` column has the drinks that were not found, and the `no drink` row has the boxes found where there is no drink.
+
+The mAP of each epoch is calculated by the library of the model, so it can be a little different from the final scores. Use the **final scores** to compare models.
+
+The best model is in the output of the Kaggle run, in the `model` folder.
+
+The charts of the comment are public.
+
 ## Change the experiment
 
 Everything is in `configs/config.yaml`:
@@ -43,11 +65,11 @@ pip install -r requirements-train.txt  # the libraries of the models
 python -m src.training.train
 ```
 
-The prepared images, the model and its scores (`scores.json`) are saved in `artifacts/training`.
+The prepared images, the model, its scores (`scores.json`) and the charts are saved in `artifacts/training`.
 
 ## Add a model
 
-1. Create a class in `src/training/models/` with the four methods of `Detector`, in `base.py`.
+1. Create a class in `src/training/models/` with the four methods of `Detector`, in `base.py`. If it is trained in epochs, add `history` too.
 2. Add it to `MODELS` in `src/training/models/__init__.py`.
 3. Add its settings to `models` in `configs/config.yaml`. They are given to the class when it is created.
 
