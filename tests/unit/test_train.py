@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -45,6 +46,9 @@ def test_training_works_from_start_to_finish(tmp_path, monkeypatch):
     model = FakeModel(0)
     model.load(output / "model")
     assert model.predict(None)[2].tolist() == [0.5]
+    scores = json.loads((output / "scores.json").read_text())
+    assert scores["mAP50-95"] == 0  # the fake model never finds the real drink
+    assert "ms_per_image" in scores
 
 
 def test_model_receives_the_images_and_the_transforms(tmp_path, monkeypatch):

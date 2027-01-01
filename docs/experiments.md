@@ -92,6 +92,7 @@ All runs, including HOG + SVM, use seed 42.
 ## Limits
 
 - Each configuration is trained once, so a small difference can be due to luck.
+- The validation set has only 2 juices, so `AP_juice` is not reliable.
 - The image size is chosen without augmentation.
 - The two deep learning models do not have the same pretraining.
 - Most images come from two fixed cameras, so the results may not apply to other coffee shops.

@@ -36,14 +36,14 @@ Everything is in `configs/config.yaml`:
 | The settings of an augmentation | `augmentations` |
 | The settings of a model | `models` |
 
-`src/training/train.py` reads this file and runs the steps: check the config, prepare the images, train and save the model. The test images are never used.
+`src/training/train.py` reads this file and runs the steps: check the config, prepare the images, train and save the model, and score it on the validation images. The test images are never used.
 
 ```bash
 pip install -r requirements-train.txt  # the libraries of the models
 python -m src.training.train
 ```
 
-The prepared images and the model are saved in `artifacts/training`.
+The prepared images, the model and its scores (`scores.json`) are saved in `artifacts/training`.
 
 ## Add a model
 
