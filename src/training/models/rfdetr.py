@@ -1,0 +1,71 @@
+"""RF-DETR Small, our transformer model."""
+
+import shutil
+from pathlib import Path
+
+import albumentations as A
+import numpy as np
+
+from ..augment import CLASS_NAMES
+from ..config import Config
+from .base import Detector
+
+
+def to_rfdetr(transforms: A.Compose) -> dict[str, dict]:
+    """Turn our transforms into the format of RF-DETR: {name: settings}."""
+    return {
+        type(t).__name__: {**t.get_transform_init_args(), "p": t.p}
+        for t in transforms.transforms
+    }
+
+
+class RFDETRSmallDetector(Detector):
+    def __init__(self, learning_rate: float, weight_decay: float) -> None:
+        from rfdetr import RFDETRSmall  # here, because the CI does not install it
+
+        self.model = RFDETRSmall()
+        self.settings = {"lr": learning_rate, "weight_decay": weight_decay}
+
+    def fit(self, data: Path, transforms: A.Compose, config: Config) -> None:
+        batch = config.training["batch_size"]
+        output = data.parent / "rfdetr_small"
+        self.model.train(
+            dataset_dir=str(data),
+            output_dir=str(output),
+            resolution=config.image_size,
+            epochs=config.training["epochs"],
+            batch_size=batch,
+            # Update the weights after about 16 images, like YOLOv9c.
+            grad_accum_steps=max(1, 16 // batch),
+            early_stopping=True,
+            early_stopping_patience=config.training["patience"],
+            early_stopping_min_delta=0,
+            seed=config.seed,
+            # Keep the empty dict: with None, RF-DETR adds its own transforms.
+            aug_config=to_rfdetr(transforms),
+            augmentation_backend="albumentations",
+            multi_scale=False,  # these two also resize the images at random
+            scale_jitter=False,
+            tensorboard=False,
+            **self.settings,
+        )
+        self.checkpoint = output / "checkpoint_best_total.pth"
+
+    def predict(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        found = self.model.predict(
+            image,  # RF-DETR expects RGB
+            threshold=0.001,  # mAP needs all the predictions
+            shape=image.shape[:2],
+            include_source_image=False,
+        )
+        keep = found.class_id < len(CLASS_NAMES)  # remove the "no object" class
+        return found.xyxy[keep], found.class_id[keep], found.confidence[keep]
+
+    def save(self, folder: Path) -> None:
+        shutil.copy(self.checkpoint, folder / "best.pth")
+
+    def load(self, folder: Path) -> None:
+        from rfdetr import RFDETRSmall
+
+        self.checkpoint = folder / "best.pth"
+        self.model = RFDETRSmall.from_checkpoint(self.checkpoint)
