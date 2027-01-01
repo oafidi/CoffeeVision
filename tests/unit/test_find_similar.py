@@ -4,12 +4,12 @@ import cv2
 import numpy as np
 import pytest
 
-from src.data.find_similar import SimilarPairFinder, SqueezeNetEmbedding
+from src.data.find_similar import ColourHistogram, SimilarPairFinder
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def method():
-    return SqueezeNetEmbedding()
+    return ColourHistogram()
 
 
 def make_image(folder, name, color):
@@ -77,3 +77,14 @@ def test_invalid_threshold_is_rejected(threshold, method):
 def test_output_cannot_modify_dataset(dataset, method):
     with pytest.raises(ValueError, match="outside the dataset"):
         SimilarPairFinder(method).run(dataset, dataset / "pairs.csv")
+
+
+def test_histogram_ignores_position_but_not_colour(method):
+    image = np.zeros((64, 64, 3), dtype=np.uint8)
+    image[:, :32] = (0, 0, 255)
+    moved = image[:, ::-1]
+    other = image.copy()
+    other[:, :32] = (255, 0, 0)
+    described = method.describe(image)
+    assert method.compare(described, method.describe(moved)) == pytest.approx(1.0)
+    assert method.compare(described, method.describe(other)) < 0.5

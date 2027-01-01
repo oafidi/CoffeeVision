@@ -1,4 +1,4 @@
-"""Find similar image pairs using ImageNet features benchmarked in notebook 03."""
+"""Find similar image pairs using the colour histogram."""
 
 import argparse
 import csv
@@ -14,39 +14,27 @@ import numpy as np
 
 from .validate import FORMATS
 
-MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "squeezenet1.1-7.onnx"
-DEFAULT_THRESHOLD = 0.9363216757774353
+DEFAULT_THRESHOLD = 0.897
 
 
-class SqueezeNetEmbedding:
-    """Extract pooled ImageNet features from SqueezeNet's final fire module."""
-
-    def __init__(self, model_path: Path = MODEL_PATH):
-        if not model_path.is_file():
-            raise ValueError(f"Missing SqueezeNet model: {model_path}")
-        self.net = cv2.dnn.readNetFromONNX(str(model_path))
+class ColourHistogram:
+    """Compare the amount of each colour in two images, without their position."""
 
     def describe(self, image: np.ndarray) -> np.ndarray:
-        rgb = cv2.cvtColor(cv2.resize(image, (224, 224)), cv2.COLOR_BGR2RGB)
-        rgb = rgb.astype(np.float32) / 255
-        rgb = (rgb - np.array([0.485, 0.456, 0.406], np.float32)) / np.array(
-            [0.229, 0.224, 0.225], np.float32
-        )
-        self.net.setInput(np.transpose(rgb, (2, 0, 1))[None])
-        features = self.net.forward("squeezenet0_concat7")[0]
-        vector = features.mean(axis=(1, 2))
-        return vector / max(float(np.linalg.norm(vector)), 1e-12)
+        hsv = cv2.cvtColor(cv2.resize(image, (256, 256)), cv2.COLOR_BGR2HSV)
+        counts = cv2.calcHist([hsv], [0, 1], None, [32, 32], [0, 180, 0, 256])
+        counts = counts.astype(np.float64).ravel()
+        return np.sqrt(counts / counts.sum())
 
     def compare(self, a: np.ndarray, b: np.ndarray) -> float:
-        return float(np.clip(np.dot(a, b), 0.0, 1.0))
+        """Return 1 minus the Bhattacharyya distance: 1 means the same colours."""
+        return 1.0 - float(np.sqrt(np.clip(1.0 - np.dot(a, b), 0.0, 1.0)))
 
 
 class SimilarPairFinder:
     """Describe each image once and export qualifying unordered pairs."""
 
-    def __init__(
-        self, method: SqueezeNetEmbedding, threshold: float = DEFAULT_THRESHOLD
-    ):
+    def __init__(self, method: ColourHistogram, threshold: float = DEFAULT_THRESHOLD):
         if not 0 <= threshold <= 1:
             raise ValueError("Threshold must be between 0 and 1")
         self.method = method
@@ -108,14 +96,14 @@ class SimilarPairFinder:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Find similar image pairs using SqueezeNet embeddings."
+        description="Find similar image pairs using colour histograms."
     )
     parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     args = parser.parse_args(argv)
     try:
-        count = SimilarPairFinder(SqueezeNetEmbedding(), args.threshold).run(
+        count = SimilarPairFinder(ColourHistogram(), args.threshold).run(
             args.dataset, args.output
         )
     except (OSError, ValueError, cv2.error) as exc:
