@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     permissions:
-      contents: read
+      contents: write # to save the charts in the charts branch
       pull-requests: write
     steps:
       - name: Get the code
@@ -147,17 +147,59 @@ jobs:
           timeout 10m python -m src.training.tracking --results output \
             --run-name "${BRANCH#exp/}" --commit "$COMMIT" --member "$LOGIN" --kernel "$KERNEL"
 
+      # A comment can only show images that are online. This branch has only the charts.
+      # It is public, like the repository, so never add photos.
+      - name: Save the charts in the charts branch
+        id: charts
+        if: steps.wait.outputs.code == '0'
+        continue-on-error: true
+        env:
+          KERNEL: ${{ needs.start.outputs.kernel }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
+          GIT_INDEX_FILE: ${{ runner.temp }}/charts-index
+        run: |
+          for try in 1 2 3; do # another run can push at the same time
+            rm -f "$GIT_INDEX_FILE"
+            parent=()
+            if git fetch --quiet origin refs/heads/charts; then
+              git read-tree FETCH_HEAD
+              parent=(-p FETCH_HEAD)
+            fi
+            for name in map loss confusion_matrix; do
+              if [ -f "output/$name.png" ]; then
+                blob=$(git hash-object -w "output/$name.png")
+                git update-index --add --cacheinfo "100644,$blob,$KERNEL/$name.png"
+              fi
+            done
+            commit=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m "charts of $KERNEL")
+            if git push --quiet origin "$commit:refs/heads/charts"; then
+              url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$commit/$KERNEL"
+              sed -i -E "s#\]\(([a-z_]+\.png)\)#]($url/\1)#" output/report.md
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+
       - name: Write the comment
         env:
           MLFLOW: ${{ steps.mlflow.outcome }}
+          CHARTS: ${{ steps.charts.outcome }}
           CODE: ${{ steps.wait.outputs.code }}
           KERNEL: ${{ needs.start.outputs.kernel }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p output
           {
             case "$CODE" in
-              0) cat output/report.md
+              0) if [ "$CHARTS" = success ]; then
+                   cat output/report.md
+                 else
+                   sed '/^!\[/d' output/report.md
+                   echo "**The charts could not be added here.** They are on Kaggle and in MLflow."
+                 fi
                  if [ "$MLFLOW" = success ]; then
                    echo "The run is saved in MLflow."
                  else
@@ -177,17 +219,14 @@ jobs:
             echo '```diff'
             git diff origin/main HEAD -- configs/config.yaml
             echo '```'
-          } > output/comment.md # next to the charts, so CML finds them
+          } > comment.md
 
       - name: Comment in the pull request
         env:
           REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUMBER: ${{ github.event.pull_request.number }}
-        # CML puts the charts on a public page, so never add photos to the report.
-        # If this page does not answer, send the comment without the charts.
-        run: |
-          cml comment create --target="pr/$NUMBER" output/comment.md ||
-            cml comment create --publish=false --target="pr/$NUMBER" output/comment.md
+        # The image server of CML is closed, so CML must not send the charts to it.
+        run: cml comment create --publish=false --target="pr/$NUMBER" comment.md
 
       - name: Show a problem as failed
         if: steps.wait.outputs.code != '0' || steps.mlflow.outcome != 'success'

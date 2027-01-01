@@ -44,7 +44,7 @@ The mAP of each epoch is calculated by the library of the model, so it can be a 
 
 The best model is in the output of the Kaggle run, in the `model` folder.
 
-The charts of the comment are public.
+The charts of the comment are saved in the `charts` branch, which is public. Never add photos to it, and do not merge or delete it: the comments would lose their charts.
 
 ## Change the experiment
 
