@@ -71,6 +71,7 @@ def test_training_uses_the_config(settings, config, tmp_path):
         "seed": config.seed,
         "optimizer": "AdamW",
         "lr0": 0.002,
+        "warmup_bias_lr": 0,
         "weight_decay": 0.1,
         "mosaic": 0,
         "fliplr": 0,
