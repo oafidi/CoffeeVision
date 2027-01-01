@@ -1,3 +1,25 @@
+model: yolov9c      # yolov9c, rfdetr_small or hog_svm
+image_size: 640
+seed: 42
+
+training:           # not used by hog_svm
+  epochs: 100
+  patience: 20      # stop after 20 epochs without improvement
+  batch_size: 8
+
+models:
+  yolov9c:
+    optimizer: SGD
+    learning_rate: 0.01
+    weight_decay: 0.0005
+  rfdetr_small:
+    learning_rate: 0.0001
+    weight_decay: 0.0001
+  hog_svm:
+    window_size: 64
+    cell_size: 8
+    C: 0.01
+
 augmentation: [geometric, photometric, copy_paste]
 
 augmentations:

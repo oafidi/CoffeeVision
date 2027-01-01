@@ -34,7 +34,7 @@ def find_dataset():
 
 
 def train(config, dataset):
-    """Return fake scores. Issue #18 replaces this function with the real training."""
+    """Return fake scores, until a model and evaluate.py are ready."""
     images = sum(
         path.suffix.lower() in {".jpg", ".jpeg", ".png"} for path in dataset.rglob("*")
     )
