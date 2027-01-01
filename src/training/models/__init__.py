@@ -2,9 +2,13 @@
 
 from ..config import Config
 from .base import Detector
+from .rfdetr import RFDETRSmallDetector
 from .yolov9c import YOLOv9c
 
-MODELS: dict[str, type[Detector]] = {"yolov9c": YOLOv9c}
+MODELS: dict[str, type[Detector]] = {
+    "yolov9c": YOLOv9c,
+    "rfdetr_small": RFDETRSmallDetector,
+}
 
 
 def create_model(config: Config) -> Detector:
