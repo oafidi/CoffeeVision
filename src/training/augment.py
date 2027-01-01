@@ -6,6 +6,11 @@ import numpy as np
 
 CLASS_NAMES = ("caffellatte", "coffee", "juice", "tea", "water")
 
+# Height of each drink compared to a water bottle, in the same order as CLASS_NAMES.
+# Medians of the training labels, except juice: it is almost never next to a bottle.
+HEIGHTS = (0.6, 0.55, 1.0, 0.85, 1.0)
+MAX_OVERLAP = 0.05  # part of a drink that another box can cover when we cut it
+
 
 def validate_inputs(image, boxes, labels):
     """Return arrays and reject mismatched or out-of-image annotations."""
@@ -37,6 +42,7 @@ class Geometric:
             A.HorizontalFlip(p=self.flip),
             A.Affine(
                 scale=tuple(self.zoom),
+                keep_ratio=True,
                 translate_percent=(-self.move, self.move),
                 rotate=(-self.rotation, self.rotation),
                 border_mode=cv2.BORDER_CONSTANT,
@@ -61,12 +67,29 @@ class Photometric:
         ]
 
 
+class Blur:
+    """Light blur. The strength is in pixels of the resized image."""
+
+    def __init__(self, probability, strength):
+        self.probability, self.strength = probability, strength
+
+    def transforms(self):
+        return [
+            A.GaussianBlur(
+                blur_limit=0, sigma_limit=tuple(self.strength), p=self.probability
+            )
+        ]
+
+
+TECHNIQUES = {"geometric": Geometric, "photometric": Photometric, "blur": Blur}
+
+
 def build_transforms(config, seed=None):
     """Build training-time transforms. Copy-paste is applied separately."""
     selected = config.get("augmentation", [])
     settings = config["augmentations"]
     transforms = []
-    for name, cls in (("geometric", Geometric), ("photometric", Photometric)):
+    for name, cls in TECHNIQUES.items():
         if name in selected:
             transforms.extend(cls(**settings[name]).transforms())
     return A.Compose(
@@ -87,6 +110,28 @@ def augment(image, boxes, labels, transforms):
         np.asarray(result["bboxes"], dtype=np.float32).reshape(-1, 4),
         np.asarray(result["labels"], dtype=np.int64).reshape(-1),
     )
+
+
+def cut_drinks(image, boxes, labels):
+    """Return (crop, label) for each drink that is not hidden by another one."""
+    image, boxes, labels = validate_inputs(image, boxes, labels)
+    objects = []
+    for i, (box, label) in enumerate(zip(boxes, labels)):
+        others = np.delete(boxes, i, axis=0)
+        sides = np.minimum(box[2:], others[:, 2:]) - np.maximum(box[:2], others[:, :2])
+        covered = sides.clip(min=0).prod(axis=1) / (box[2:] - box[:2]).prod()
+        if not (covered > MAX_OVERLAP).any():
+            x1, y1, x2, y2 = box.round().astype(int)
+            objects.append((image[y1:y2, x1:x2].copy(), int(label)))
+    return objects
+
+
+def soft_mask(height, width):
+    """Return a mask with round corners and soft edges, to hide the background."""
+    y = np.abs(np.linspace(-1, 1, height))[:, None]
+    x = np.abs(np.linspace(-1, 1, width))[None]
+    distance = (x**4 + y**4) ** 0.25
+    return np.clip((1 - distance) / 0.15, 0, 1)[..., None]
 
 
 class CopyPaste:
@@ -122,9 +167,10 @@ class CopyPaste:
                 crop = np.asarray(crop)
                 if crop.ndim != 3 or crop.shape[2] != 3 or min(crop.shape[:2]) < 1:
                     continue
-                anchor = boxes[int(self.rng.integers(len(boxes)))]
-                ax1, ay1, ax2, ay2 = anchor
-                target_h = round((ay2 - ay1) * self.rng.uniform(*self.size))
+                nearby = int(self.rng.integers(len(boxes)))
+                ax1, ay1, ax2, ay2 = boxes[nearby]
+                real_size = HEIGHTS[label] / HEIGHTS[labels[nearby]]
+                target_h = round((ay2 - ay1) * real_size * self.rng.uniform(*self.size))
                 scale = target_h / crop.shape[0]
                 if not 0 < scale <= 1.5:
                     continue
@@ -153,11 +199,7 @@ class CopyPaste:
                 if overlaps.any():
                     continue
                 resized = cv2.resize(crop, (target_w, target_h)).astype(np.float32)
-                yy, xx = np.mgrid[:target_h, :target_w]
-                edge = np.minimum.reduce([xx + 1, yy + 1, target_w - xx, target_h - yy])
-                alpha = np.clip(edge / max(1, min(target_h, target_w) * 0.08), 0, 1)[
-                    ..., None
-                ]
+                alpha = soft_mask(target_h, target_w)
                 region = image[y:bottom, x : x + target_w].astype(np.float32)
                 image[y:bottom, x : x + target_w] = np.rint(
                     alpha * resized + (1 - alpha) * region

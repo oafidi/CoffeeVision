@@ -4,9 +4,16 @@ The augmentation API accepts RGB uint8 images, pixel xyxy boxes and one
 integer class ID per box. Convert YOLO coordinates using the image width
 and height before calling it.
 
-Geometric and photometric transforms run during training. Apply copy-paste
+Geometric, photometric and blur transforms run during training. Apply copy-paste
 once when preparing training samples, using crops from the training split
 only. Leave validation and test samples unchanged.
+
+`cut_drinks` cuts the drinks to paste and skips those hidden by another
+box. A pasted drink gets a realistic size: a caffellatte is about 0.6 times
+as tall as a water bottle.
+
+The examples are in
+[05_augmentation.ipynb](../notebooks/05_augmentation.ipynb).
 
 ## Model compatibility
 
