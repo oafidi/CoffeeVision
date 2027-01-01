@@ -1,3 +1,6 @@
 {
-  "oafidi": {"kaggle": "oafidi", "secret": "KAGGLE_TOKEN_OAFIDI"}
+  "oafidi": {"kaggle": "oafidi", "secret": "KAGGLE_TOKEN_OAFIDI"},
+  "Chaimaeelba": {"kaggle": "chaimaeelbahchoumi", "secret": "KAGGLE_TOKEN_CHAIMAEELBA"},
+  "elmenhiikram": {"kaggle": "ikramelmenhi", "secret": "KAGGLE_TOKEN_ELMENHIIKRAM"},
+  "Mohamedagoulzi": {"kaggle": "mohamedag", "secret": "KAGGLE_TOKEN_MOHAMEDAGOULZI"}
 }
