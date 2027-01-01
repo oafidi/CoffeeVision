@@ -28,7 +28,7 @@ Each choice answers a problem found in the [dataset analysis](../notebooks/01_da
 | --- | --- | --- |
 | None | Keeps the original images | Reference |
 | Geometric | Horizontal flip, small move, zoom and small rotation | Drinks are often in the same places |
-| Photometric | Brightness, contrast and a very small colour change | Almost all images have the same lighting |
+| Photometric | Brightness, contrast, a very small colour change and a light blur | Almost all images have the same lighting |
 | Copy-paste | Adds juice and caffellatte cut from other training images | These two classes are rare |
 
 Augmentation is applied to the training images only. The default augmentations of each library are turned off.

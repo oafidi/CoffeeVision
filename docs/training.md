@@ -2,7 +2,7 @@
 
 Each experiment is a pull request that changes `configs/config.yaml`. The training runs on the Kaggle account of the member who pushed, and the results appear as a comment in the pull request.
 
-For now, `kaggle/run.py` only saves **fake scores**, to test the setup. The real training is added with the training base.
+For now, `kaggle/run.py` only saves **fake scores**, to test the setup. The real training is connected when the first model and the evaluation are ready.
 
 ## Start an experiment
 
@@ -23,6 +23,32 @@ Then open a pull request to `main`.
 - Merge only if the result is better than the config in `main`. Otherwise, close the pull request: the run stays in MLflow.
 
 All the runs are in the MLflow experiment `/coffee_vision` on Databricks.
+
+## Change the experiment
+
+Everything is in `configs/config.yaml`:
+
+| To change | Edit |
+| --- | --- |
+| The model | `model` |
+| The image size | `image_size` |
+| The augmentation | `augmentation`, for example `[]` or `[geometric, photometric]` |
+| The settings of an augmentation | `augmentations` |
+| The settings of a model | `models` |
+
+`src/training/train.py` reads this file and runs the steps: check the config, prepare the images, train and save the model. The test images are never used.
+
+```bash
+python -m src.training.train
+```
+
+The prepared images and the model are saved in `artifacts/training`.
+
+## Add a model
+
+1. Create a class in `src/training/models/` with the four methods of `Detector`, in `base.py`.
+2. Add it to `MODELS` in `src/training/models/__init__.py`.
+3. Add its settings to `models` in `configs/config.yaml`. They are given to the class when it is created.
 
 ## Setup for each member (once)
 
