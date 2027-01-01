@@ -39,6 +39,7 @@ Everything is in `configs/config.yaml`:
 `src/training/train.py` reads this file and runs the steps: check the config, prepare the images, train and save the model. The test images are never used.
 
 ```bash
+pip install -r requirements-train.txt  # the libraries of the models
 python -m src.training.train
 ```
 
