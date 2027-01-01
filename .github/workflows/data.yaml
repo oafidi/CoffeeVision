@@ -1,0 +1,77 @@
+name: data
+
+# Copy data/clean from Google Drive to the private Kaggle dataset.
+on:
+  push:
+    branches: ["main"]
+    paths: ["data/clean.dvc", ".github/workflows/data.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+
+      - name: Find the owner of the Kaggle dataset
+        id: owner
+        run: |
+          dataset=$(jq -r '.dataset_sources[0]' kaggle/kernel-metadata.json)
+          secret=$(jq -r --arg user "${dataset%%/*}" \
+            '[.[] | select(.kaggle == $user and $user != "CHANGE_ME") | .secret][0] // ""' kaggle/members.json)
+          if [ -z "$secret" ]; then
+            echo "::error::Write the dataset owner in kernel-metadata.json, with the same name as in members.json"
+            exit 1
+          fi
+          echo "dataset=$dataset" >> "$GITHUB_OUTPUT"
+          echo "secret=$secret" >> "$GITHUB_OUTPUT"
+
+      - name: Install python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install DVC and the Kaggle command
+        run: |
+          grep -E '^(dvc|pyOpenSSL)' requirements.txt > data-requirements.txt
+          pip install -r data-requirements.txt kaggle==2.2.6
+
+      - name: Download the images from Google Drive
+        env:
+          GDRIVE_CREDENTIALS_DATA: ${{ secrets.GDRIVE_CREDENTIALS_DATA }}
+        # An expired login makes DVC wait for a browser, so stop it after 15 minutes.
+        run: timeout 15m dvc pull data/clean.dvc
+
+      - name: Upload them to Kaggle
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets[steps.owner.outputs.secret] }}
+          DATASET: ${{ steps.owner.outputs.dataset }}
+        run: |
+          set -o pipefail
+          mkdir upload
+          cp -r data/clean/. data/clean.dvc upload/
+          jq -n --arg id "$DATASET" \
+            '{title: "coffeevision-clean", id: $id, licenses: [{name: "CC-BY-4.0"}]}' > upload/dataset-metadata.json
+
+          # A new dataset is private by default. It must stay private: the images show faces.
+          if status=$(kaggle datasets status "$DATASET" 2>&1); then
+            kaggle datasets version -p upload --dir-mode zip -m "commit ${GITHUB_SHA:0:7}" 2>&1 | tee upload.log
+          elif [[ "$status" == *401* || "$status" == *Authentication* ]]; then
+            echo "::error::The Kaggle token is missing or expired"
+            exit 1
+          else
+            kaggle datasets create -p upload --dir-mode zip 2>&1 | tee upload.log
+          fi
+          if ! grep -q "is being created" upload.log; then
+            echo "::error::Kaggle did not accept the dataset"
+            exit 1
+          fi
