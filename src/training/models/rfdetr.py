@@ -59,12 +59,14 @@ class RFDETRSmallDetector(Detector):
         self.checkpoint = output / "checkpoint_best_total.pth"
 
     def predict(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        found = self.model.predict(
+        results = self.model.predict(
             image,  # RF-DETR expects RGB
             threshold=0.001,  # mAP needs all the predictions
             shape=image.shape[:2],
             include_source_image=False,
         )
+        # Any: the types of RF-DETR also cover lists of images, but we send only one.
+        found = cast(Any, results)
         keep = found.class_id < len(CLASS_NAMES)  # remove the "no object" class
         return found.xyxy[keep], found.class_id[keep], found.confidence[keep]
 
