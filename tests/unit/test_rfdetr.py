@@ -9,6 +9,7 @@ import pytest
 from src.training.augment import build_transforms
 from src.training.config import Config
 from src.training.models import create_model
+from src.training.models.base import HISTORY
 from src.training.models.rfdetr import to_rfdetr
 
 
@@ -94,6 +95,20 @@ def test_no_augmentation_sends_an_empty_dict(config, tmp_path):
     model = create_model(config)
     model.fit(tmp_path / "dataset", build_transforms(config.to_dict()), config)
     assert model.model.options["aug_config"] == {}  # None adds other transforms
+
+
+def test_history_joins_the_rows_of_each_epoch(config, tmp_path):
+    model = create_model(config)
+    model.fit(tmp_path / "dataset", build_transforms(config.to_dict()), config)
+    (tmp_path / "rfdetr_small/metrics.csv").write_text(
+        "epoch,step,train/lr,train/loss,val/loss,val/mAP_50_95\n"
+        "0,5,0.1,,,\n0,9,,,7,0.2\n0,9,,8,,\n"
+        "1,15,0.1,,,\n1,19,,,5,0.3\n1,19,,6,,\n"
+        "2,20,,,5,0.3\n"  # a last check after the training is not an epoch
+    )
+    history = model.history()
+    assert list(history.columns) == HISTORY
+    assert history.to_numpy().tolist() == [[1, 8, 7, 0.2], [2, 6, 5, 0.3]]
 
 
 def test_predict_sends_rgb_and_removes_the_extra_class(config):

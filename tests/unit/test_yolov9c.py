@@ -9,6 +9,7 @@ import torch
 from src.training.augment import build_transforms
 from src.training.config import Config
 from src.training.models import create_model
+from src.training.models.base import HISTORY
 
 
 class FakeYOLO:
@@ -88,6 +89,20 @@ def test_no_augmentation_sends_an_empty_list(settings, config, tmp_path):
 def test_ultralytics_does_not_save_its_own_mlflow_run(settings, config):
     create_model(config)
     assert settings["mlflow"] is False
+
+
+def test_history_reads_the_file_of_ultralytics(settings, config, tmp_path):
+    model = create_model(config)
+    model.fit(tmp_path / "dataset", build_transforms(config.to_dict()), config)
+    (tmp_path / "yolov9c").mkdir()
+    (tmp_path / "yolov9c/results.csv").write_text(
+        "epoch,train/box_loss,train/cls_loss,train/dfl_loss,metrics/mAP50-95(B),"
+        "val/box_loss,val/cls_loss,val/dfl_loss\n"
+        "1,1,2,3,0.25,2,3,4\n"
+    )
+    history = model.history()
+    assert list(history.columns) == HISTORY
+    assert history.to_numpy().tolist() == [[1, 6, 9, 0.25]]
 
 
 def test_predict_sends_bgr_and_returns_arrays(settings, config):

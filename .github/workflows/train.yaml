@@ -125,12 +125,12 @@ jobs:
             sleep 60
           done
           if [ "$code" -eq 0 ]; then
-            kaggle kernels output "$KERNEL" -p output --file-pattern '(report\.md|scores\.json)' || true
+            kaggle kernels output "$KERNEL" -p output --file-pattern '(report\.md|scores\.json|history\.csv|\.png)$' || true
             if [ ! -f output/report.md ] || [ ! -f output/scores.json ]; then code=1; fi
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-      - name: Save the scores in MLflow
+      - name: Save the results in MLflow
         id: mlflow
         if: steps.wait.outputs.code == '0'
         continue-on-error: true
@@ -144,7 +144,7 @@ jobs:
           KERNEL: ${{ needs.start.outputs.kernel }}
         run: |
           pip install "$(grep '^mlflow==' requirements.txt)"
-          timeout 5m python -m src.training.tracking --scores output/scores.json \
+          timeout 10m python -m src.training.tracking --results output \
             --run-name "${BRANCH#exp/}" --commit "$COMMIT" --member "$LOGIN" --kernel "$KERNEL"
 
       - name: Write the comment
@@ -154,13 +154,14 @@ jobs:
           KERNEL: ${{ needs.start.outputs.kernel }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          mkdir -p output
           {
             case "$CODE" in
               0) cat output/report.md
                  if [ "$MLFLOW" = success ]; then
                    echo "The run is saved in MLflow."
                  else
-                   echo "**The scores are not saved in MLflow.** Read [the GitHub log]($RUN_URL), then click **Re-run failed jobs**."
+                   echo "**The results are not saved in MLflow.** Read [the GitHub log]($RUN_URL), then click **Re-run failed jobs**."
                  fi ;;
               2) echo "## The training is still running"
                  echo "Open [this page]($RUN_URL) later and click **Re-run failed jobs** to get the results." ;;
@@ -176,13 +177,17 @@ jobs:
             echo '```diff'
             git diff origin/main HEAD -- configs/config.yaml
             echo '```'
-          } > comment.md
+          } > output/comment.md # next to the charts, so CML finds them
 
       - name: Comment in the pull request
         env:
           REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUMBER: ${{ github.event.pull_request.number }}
-        run: cml comment create --publish=false --target="pr/$NUMBER" comment.md
+        # CML puts the charts on a public page, so never add photos to the report.
+        # If this page does not answer, send the comment without the charts.
+        run: |
+          cml comment create --target="pr/$NUMBER" output/comment.md ||
+            cml comment create --publish=false --target="pr/$NUMBER" output/comment.md
 
       - name: Show a problem as failed
         if: steps.wait.outputs.code != '0' || steps.mlflow.outcome != 'success'
