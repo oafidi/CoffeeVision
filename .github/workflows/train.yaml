@@ -1,0 +1,189 @@
+name: train
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths: ["configs/config.yaml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: train-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    if: startsWith(github.head_ref, 'exp/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      kernel: ${{ steps.push.outputs.kernel }}
+      secret: ${{ steps.member.outputs.secret }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Prepare the Kaggle files for the member who pushed
+        id: member
+        env:
+          LOGIN: ${{ github.actor }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          user=$(jq -r --arg login "$LOGIN" '.[$login].kaggle // "CHANGE_ME"' kaggle/members.json)
+          if [ "$user" = CHANGE_ME ] || grep -q CHANGE_ME kaggle/kernel-metadata.json; then
+            echo "::error::Write the Kaggle name of $LOGIN in members.json and the dataset owner in kernel-metadata.json"
+            exit 1
+          fi
+          if [[ ! "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Use only letters, numbers, dots and dashes in the branch name"
+            exit 1
+          fi
+          sed -i "s|__USER__|$user|" kaggle/kernel-metadata.json
+          sed -i "s|__COMMIT__|$COMMIT|; s|__BRANCH__|$BRANCH|; s|__MEMBER__|$LOGIN|" kaggle/run.py
+          echo "user=$user" >> "$GITHUB_OUTPUT"
+          jq -r --arg login "$LOGIN" '"secret=" + .[$login].secret' kaggle/members.json >> "$GITHUB_OUTPUT"
+
+      - name: Install python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the Kaggle command
+        run: pip install kaggle==2.2.6
+
+      - name: Start the training on Kaggle
+        id: push
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets[steps.member.outputs.secret] }}
+          KAGGLE_NAME: ${{ steps.member.outputs.user }}
+        run: |
+          set -o pipefail
+          kaggle kernels push -p kaggle --accelerator NvidiaTeslaT4 2>&1 | tee push.log
+          version=$(sed -nE 's/.*Kernel version ([0-9]+) successfully.*/\1/p' push.log)
+          if [ -z "$version" ] || grep -q "not valid dataset sources" push.log; then
+            echo "::error::Kaggle did not accept the script or the dataset"
+            exit 1
+          fi
+          echo "kernel=$KAGGLE_NAME/coffeevision-train/$version" >> "$GITHUB_OUTPUT"
+
+  # A separate job: "Re-run failed jobs" waits again without starting a second training.
+  report:
+    needs: start
+    if: ${{ !cancelled() && needs.start.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Install python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the Kaggle command
+        run: pip install kaggle==2.2.6
+
+      - name: Install CML
+        uses: iterative/setup-cml@v2
+        with:
+          version: 0.20.6
+          vega: false
+
+      - name: Wait for the end of the training
+        id: wait
+        if: needs.start.result == 'success'
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets[needs.start.outputs.secret] }}
+          KERNEL: ${{ needs.start.outputs.kernel }}
+        run: |
+          code=2 # 0: finished, 1: failed, 2: still running after about 5.5 hours
+          errors=0
+          for _ in $(seq 320); do
+            if status=$(kaggle kernels status "$KERNEL" 2>&1); then
+              errors=0
+              case "$status" in
+                *COMPLETE*) code=0 ;;
+                *ERROR* | *CANCEL*) code=1 ;;
+              esac
+            else
+              errors=$((errors + 1))
+              if [ "$errors" -eq 5 ]; then code=1; fi
+            fi
+            echo "$status"
+            if [ "$code" -ne 2 ]; then break; fi
+            sleep 60
+          done
+          if [ "$code" -eq 0 ]; then
+            kaggle kernels output "$KERNEL" -p output --file-pattern '(report\.md|scores\.json)' || true
+            if [ ! -f output/report.md ] || [ ! -f output/scores.json ]; then code=1; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Save the scores in MLflow
+        id: mlflow
+        if: steps.wait.outputs.code == '0'
+        continue-on-error: true
+        env:
+          MLFLOW_TRACKING_URI: databricks
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.head_ref }}
+          LOGIN: ${{ github.actor }}
+          KERNEL: ${{ needs.start.outputs.kernel }}
+        run: |
+          pip install "$(grep '^mlflow==' requirements.txt)"
+          timeout 5m python -m src.training.tracking --scores output/scores.json \
+            --run-name "${BRANCH#exp/}" --commit "$COMMIT" --member "$LOGIN" --kernel "$KERNEL"
+
+      - name: Write the comment
+        env:
+          MLFLOW: ${{ steps.mlflow.outcome }}
+          CODE: ${{ steps.wait.outputs.code }}
+          KERNEL: ${{ needs.start.outputs.kernel }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            case "$CODE" in
+              0) cat output/report.md
+                 if [ "$MLFLOW" = success ]; then
+                   echo "The run is saved in MLflow."
+                 else
+                   echo "**The scores are not saved in MLflow.** Read [the GitHub log]($RUN_URL), then click **Re-run failed jobs**."
+                 fi ;;
+              2) echo "## The training is still running"
+                 echo "Open [this page]($RUN_URL) later and click **Re-run failed jobs** to get the results." ;;
+              *) echo "## The training failed"
+                 if [ -n "$KERNEL" ]; then
+                   echo "Read the log of \`$KERNEL\` on Kaggle, or [the GitHub log]($RUN_URL)."
+                 else
+                   echo "It did not start on Kaggle. Read [the GitHub log]($RUN_URL)."
+                 fi ;;
+            esac
+            echo
+            echo "### Config compared to main"
+            echo '```diff'
+            git diff origin/main HEAD -- configs/config.yaml
+            echo '```'
+          } > comment.md
+
+      - name: Comment in the pull request
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: cml comment create --publish=false --target="pr/$NUMBER" comment.md
+
+      - name: Show a problem as failed
+        if: steps.wait.outputs.code != '0' || steps.mlflow.outcome != 'success'
+        run: exit 1

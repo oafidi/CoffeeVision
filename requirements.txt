@@ -2,6 +2,7 @@
 dvc[gdrive]==3.67.1
 ipykernel==7.4.0
 matplotlib==3.11.2
+mlflow==3.19.0
 networkx==3.7
 numpy==2.5.5
 onnxruntime==1.32.0
