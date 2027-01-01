@@ -1,6 +1,7 @@
 """YOLOv9c, our CNN model, trained with Ultralytics."""
 
 from pathlib import Path
+from typing import Any, cast
 
 import albumentations as A
 import numpy as np
@@ -62,13 +63,15 @@ class YOLOv9c(Detector):
         )
 
     def predict(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        boxes = self.model.predict(
+        results = self.model.predict(
             image[..., ::-1],  # Ultralytics expects BGR
             imgsz=image.shape[0],
             conf=0.001,  # mAP needs all the predictions
             iou=0.7,
             verbose=False,
-        )[0].boxes
+        )
+
+        boxes = cast(Any, results)[0].boxes
         return (
             boxes.xyxy.cpu().numpy(),
             boxes.cls.cpu().numpy().astype(int),
