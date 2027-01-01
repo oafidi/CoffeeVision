@@ -52,8 +52,11 @@ class Geometric:
 
 
 class Photometric:
-    def __init__(self, brightness, contrast, hue):
+    """Change the light and the colours, and add a light blur of 0 to `blur` pixels."""
+
+    def __init__(self, brightness, contrast, hue, blur):
         self.brightness, self.contrast, self.hue = brightness, contrast, hue
+        self.blur = blur
 
     def transforms(self):
         return [
@@ -63,25 +66,12 @@ class Photometric:
                 saturation=0,
                 hue=self.hue,
                 p=1,
-            )
+            ),
+            A.GaussianBlur(blur_limit=0, sigma_limit=(0, self.blur), p=self.blur > 0),
         ]
 
 
-class Blur:
-    """Light blur. The strength is in pixels of the resized image."""
-
-    def __init__(self, probability, strength):
-        self.probability, self.strength = probability, strength
-
-    def transforms(self):
-        return [
-            A.GaussianBlur(
-                blur_limit=0, sigma_limit=tuple(self.strength), p=self.probability
-            )
-        ]
-
-
-TECHNIQUES = {"geometric": Geometric, "photometric": Photometric, "blur": Blur}
+TECHNIQUES = {"geometric": Geometric, "photometric": Photometric}
 
 
 def build_transforms(config, seed=None):

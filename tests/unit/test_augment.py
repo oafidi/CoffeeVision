@@ -137,8 +137,13 @@ def test_blur_softens_the_image_and_keeps_boxes():
     image, boxes, labels = sample()
     image[40:60, 45:65] = 250
     cfg = config()
-    cfg["augmentation"] = ["blur"]
-    cfg["augmentations"]["blur"]["probability"] = 1
+    cfg["augmentation"] = ["photometric"]
+    cfg["augmentations"]["photometric"] |= {
+        "brightness": 0,
+        "contrast": 0,
+        "hue": 0,
+        "blur": 3,
+    }
 
     result, actual, _ = augment(image, boxes, labels, build_transforms(cfg, seed=42))
 

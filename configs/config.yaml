@@ -1,4 +1,4 @@
-augmentation: [geometric, photometric, blur, copy_paste]
+augmentation: [geometric, photometric, copy_paste]
 
 augmentations:
   geometric:
@@ -10,9 +10,7 @@ augmentations:
     brightness: 0.3
     contrast: 0.3
     hue: 0.01
-  blur:
-    probability: 0.3
-    strength: [0.5, 1.2]
+    blur: 1.2
   copy_paste:
     classes: [juice, caffellatte]
     probability: 0.5
