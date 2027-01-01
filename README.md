@@ -26,4 +26,5 @@ class coverage, diversity, and robustness under real-world conditions.
 
 - [DVC guide](docs/dvc.md): install the project and download the dataset
 - [Dataset guide](docs/dataset.md): content, main findings and limitations
+- [Training guide](docs/training.md): start an experiment and read its results
 - [Notebook](notebooks/01_dataset_analysis.ipynb): full analysis of the dataset
