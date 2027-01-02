@@ -44,6 +44,8 @@ def config(monkeypatch):
     monkeypatch.setitem(sys.modules, "rfdetr", fake)
     config = Config.load(Path("configs/config.yaml"))
     config.model = "rfdetr_small"
+    # Set here, because each experiment changes it in config.yaml.
+    config.augmentation = ["geometric", "photometric"]
     return config
 
 
