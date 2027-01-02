@@ -53,6 +53,8 @@ class YOLOv9c(Detector):
             patience=config.training["patience"],
             batch=config.training["batch_size"],
             nbs=16,  # update the weights after about 16 images
+            # The default, 0.1, is for SGD: it is 100 times too high for AdamW.
+            warmup_bias_lr=0,
             seed=config.seed,
             # Keep the empty list: with None, Ultralytics adds its own transforms.
             augmentations=list(transforms.transforms),
