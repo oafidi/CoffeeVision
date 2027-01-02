@@ -1,4 +1,4 @@
-model: yolov9c      # yolov9c, rfdetr_small or hog_svm
+model: rfdetr_small      # yolov9c, rfdetr_small or hog_svm
 image_size: 960
 seed: 42
 
